@@ -30,8 +30,7 @@ TomatoLite-1.0.10.apk       已构建的成品（Android arm64）
 ## 构建
 
 环境需要：本机 Android SDK 桩（`/usr/lib/android-sdk/.../android.jar`）、D8 jar（`/tmp/r8.jar`）、
-`aapt2 / javac / zipalign / apksigner`。签名密钥通过环境变量 `KS / KS_ALIAS / KS_PASS` 指定
-（默认读 `/root/workspace/dypxc.jks`）。
+`aapt2 / javac / zipalign / apksigner`。
 
 ```bash
 cd tomato-lite && ./build.sh     # → build/final/TomatoLite.apk
@@ -41,6 +40,5 @@ cd tomato-lite && ./build.sh     # → build/final/TomatoLite.apk
 
 - 下载记录：`/storage/emulated/0/Android/data/com.tomato.lite/files/library/<书号>_<书名>.txt`
 - 导出 TXT/EPUB：默认 `.../files/exports/`（可在设置里改保存路径）
-- 调试日志：`/sdcard/Download/DSH-Go/tomato-debug.txt`（诊断用，可删）
 
 > 本工具仅用于下载与导出已可访问的公开章节，不提供在线阅读功能。
