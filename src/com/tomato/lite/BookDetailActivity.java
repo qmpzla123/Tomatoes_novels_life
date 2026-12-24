@@ -108,7 +108,7 @@ public class BookDetailActivity extends Activity {
         cancelBtn = btn("取消", false);
         cancelBtn.setEnabled(false);
         cancelBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (engine != null) engine.cancel(); } });
-        exportBtn = btn(exportOpen ? "导出 ▴" : "导出 ▾", false);
+        exportBtn = btn(exportOpen ? "导出 ▲" : "导出 ▼", false);
         exportBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             exportOpen = !exportOpen;
             Dbg.log("toggle export menu open=" + exportOpen);
