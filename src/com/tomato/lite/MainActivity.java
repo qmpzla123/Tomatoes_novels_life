@@ -21,6 +21,7 @@ import com.tomato.lite.core.BookStore;
 import com.tomato.lite.core.Dbg;
 import com.tomato.lite.core.DownloadEngine;
 import com.tomato.lite.core.Exporter;
+import com.tomato.lite.core.Formats;
 import com.tomato.lite.core.FqClient;
 import com.tomato.lite.core.Models;
 
@@ -227,9 +228,16 @@ public class MainActivity extends Activity {
                     if (!todo.chapters.isEmpty() && !needyFail) {
                         final int ind = app.prefs.getBool("indentOn", true) ? Math.max(0, app.prefs.getInt("indentChars", 2)) : 0;
                         final File outDir = app.saveDir();
-                        final File f = markPos >= 0 ? Exporter.appendTxt(app.store, merged, outDir, ind, markPos + 1)
-                                : Exporter.exportTxt(app.store, merged, outDir, ind);
-                        exported = f.getAbsolutePath();
+                        int mask2 = app.prefs.getInt("fmtMask", Formats.TXT);
+                        StringBuilder nb = new StringBuilder();
+                        for (int fi = 0; fi < 5; fi++) {
+                            int fbit = Formats.bitOf(fi);
+                            if ((mask2 & fbit) == 0) continue;
+                            File f = Formats.export(fbit, app.store, merged, outDir, ind, markPos + 1);
+                            if (nb.length() > 0) nb.append("、");
+                            nb.append(f.getName());
+                        }
+                        exported = nb.toString();
                         if (total > 0) {
                             Models.Chapter last = merged.chapters.get(total - 1);
                             merged.lastVolume = last.volumeName;
@@ -250,7 +258,7 @@ public class MainActivity extends Activity {
                             } else if (needyFail) {
                                 msg = "《" + local.book.title + "》有 " + p.failed + " 章没下成（重试 5 次后仍失败），稍后可再点更新";
                             } else {
-                                msg = "《" + local.book.title + "》更新：新增 " + added + " 章，已追加到 TXT：" + exp;
+                                msg = "《" + local.book.title + "》更新：新增 " + added + " 章，已导出：" + exp;
                             }
                             content.removeAllViews();
                             renderLibrary();
@@ -400,6 +408,38 @@ public class MainActivity extends Activity {
     private void renderSettings() {
         final LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardLp.setMargins(0, Ui.dp(this, 10), 0, 0);
+
+        // ---- 基础设置与格式（统一导出格式） ----
+        LinearLayout cFmt = Ui.card(this);
+        cFmt.setLayoutParams(cardLp);
+        cFmt.addView(Ui.h2(this, "基础设置与格式"));
+        TextView fd1 = Ui.caption(this, "下载完成后，按下面勾选的格式自动导出到保存路径；详情页「导出」菜单也可单独导出任意格式。");
+        fd1.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 8));
+        cFmt.addView(fd1);
+        final int fmtMask = app.prefs.getInt("fmtMask", 1);
+        for (int fi = 0; fi < 5; fi++) {
+            final int fbit = Formats.bitOf(fi);
+            final boolean on = (fmtMask & fbit) != 0;
+            LinearLayout fr = Ui.row(this);
+            fr.setPadding(Ui.dp(this, 2), Ui.dp(this, 8), Ui.dp(this, 2), Ui.dp(this, 8));
+            TextView fmk = Ui.text(this, on ? "●" : "○", 16, on ? Ui.ACCENT : Ui.TEXT3, true);
+            fr.addView(fmk);
+            LinearLayout fcol = Ui.col(this);
+            fcol.addView(Ui.text(this, Formats.NAMES[fi], 15, Ui.TEXT, true));
+            fcol.addView(Ui.caption(this, Formats.DISCS[fi]));
+            fr.addView(fcol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            fr.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                int m = app.prefs.getInt("fmtMask", 1);
+                m = m ^ fbit;
+                app.prefs.putInt("fmtMask", m);
+                Dbg.log("toggle fmt " + fbit + " -> " + m);
+                content.removeAllViews();
+                renderSettings();
+            } });
+            cFmt.addView(fr);
+            if (fi < 4) cFmt.addView(Ui.divider(this));
+        }
+        content.addView(cFmt);
 
         LinearLayout c1 = Ui.card(this);
         c1.setLayoutParams(cardLp);
