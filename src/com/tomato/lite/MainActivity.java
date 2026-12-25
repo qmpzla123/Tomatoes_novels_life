@@ -228,7 +228,7 @@ public class MainActivity extends Activity {
                     if (!todo.chapters.isEmpty() && !needyFail) {
                         final int ind = app.prefs.getBool("indentOn", true) ? Math.max(0, app.prefs.getInt("indentChars", 2)) : 0;
                         final File outDir = app.saveDir();
-                        int mask2 = app.prefs.getInt("fmtMask", Formats.TXT);
+                        int mask2 = Formats.normalizeMask(app.prefs.getInt("fmtMask", Formats.TXT));
                         StringBuilder nb = new StringBuilder();
                         for (int fi = 0; fi < 5; fi++) {
                             int fbit = Formats.bitOf(fi);
@@ -409,17 +409,58 @@ public class MainActivity extends Activity {
         final LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardLp.setMargins(0, Ui.dp(this, 10), 0, 0);
 
-        // ---- 基础设置与格式（统一导出格式） ----
+        // ---- 基础设置与格式 ----
+        LinearLayout cBase = Ui.card(this);
+        cBase.setLayoutParams(cardLp);
+        cBase.addView(Ui.h2(this, "基础设置与格式"));
+        TextView bd1 = Ui.caption(this, "导出排版：首行缩进开关与缩进字数（导出 TXT / EPUB / PDF / DOCX 时生效）。");
+        bd1.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
+        cBase.addView(bd1);
+        final boolean indOn = app.prefs.getBool("indentOn", true);
+        final int indNow = Math.max(1, Math.min(8, app.prefs.getInt("indentChars", 2)));
+        LinearLayout indRow = Ui.row(this);
+        TextView indLab = Ui.text(this, (indOn ? "首行缩进：开" : "首行缩进：关"), 14, Ui.TEXT, false);
+        indLab.setPadding(0, 0, Ui.dp(this, 8), 0);
+        indRow.addView(indLab);
+        Button indMinus = smallButton("−", false);
+        indMinus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            app.prefs.putInt("indentChars", Math.max(1, app.prefs.getInt("indentChars", 2) - 1));
+            content.removeAllViews();
+            renderSettings();
+        } });
+        Button indPlus = smallButton("+", false);
+        indPlus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            app.prefs.putInt("indentChars", Math.min(8, app.prefs.getInt("indentChars", 2) + 1));
+            content.removeAllViews();
+            renderSettings();
+        } });
+        indRow.addView(indMinus);
+        indRow.addView(Ui.text(this, indNow + " 格", 14, Ui.TEXT, true));
+        indRow.addView(indPlus);
+        Button indToggle = smallButton(indOn ? "关闭" : "开启", false);
+        indToggle.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            app.prefs.putBool("indentOn", !indOn);
+            content.removeAllViews();
+            renderSettings();
+        } });
+        indRow.addView(indToggle);
+        cBase.addView(indRow);
+        content.addView(cBase);
+
+        // ---- 导出格式（单选，至少一个；单独一栏） ----
         LinearLayout cFmt = Ui.card(this);
         cFmt.setLayoutParams(cardLp);
-        cFmt.addView(Ui.h2(this, "基础设置与格式"));
-        TextView fd1 = Ui.caption(this, "下载完成后，按下面勾选的格式自动导出到保存路径；详情页「导出」菜单也可单独导出任意格式。");
+        cFmt.addView(Ui.h2(this, "导出格式"));
+        TextView fd1 = Ui.caption(this, "下载完成后自动导出的格式。单选：只能且至少选一个；点其他格式会直接切过去。");
         fd1.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 8));
         cFmt.addView(fd1);
-        final int fmtMask = app.prefs.getInt("fmtMask", 1);
+        final int fmtMask = Formats.normalizeMask(app.prefs.getInt("fmtMask", Formats.TXT));
+        if (fmtMask != app.prefs.getInt("fmtMask", Formats.TXT)) app.prefs.putInt("fmtMask", fmtMask);
+        final int[] sel = new int[]{fmtMask};
         for (int fi = 0; fi < 5; fi++) {
+            final int fidx = fi;
             final int fbit = Formats.bitOf(fi);
-            final boolean on = (fmtMask & fbit) != 0;
+            final boolean on = (sel[0] & fbit) != 0;
             LinearLayout fr = Ui.row(this);
             fr.setPadding(Ui.dp(this, 2), Ui.dp(this, 8), Ui.dp(this, 2), Ui.dp(this, 8));
             TextView fmk = Ui.text(this, on ? "●" : "○", 16, on ? Ui.ACCENT : Ui.TEXT3, true);
@@ -429,16 +470,24 @@ public class MainActivity extends Activity {
             fcol.addView(Ui.caption(this, Formats.DISCS[fi]));
             fr.addView(fcol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             fr.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-                int m = app.prefs.getInt("fmtMask", 1);
-                m = m ^ fbit;
-                app.prefs.putInt("fmtMask", m);
-                Dbg.log("toggle fmt " + fbit + " -> " + m);
-                content.removeAllViews();
-                renderSettings();
+                // 单选：只有当前不是这一项时才切换（保证始终恰好一个）
+                if ((app.prefs.getInt("fmtMask", Formats.TXT) & fbit) == 0) {
+                    app.prefs.putInt("fmtMask", Formats.singleMask(fidx));
+                    Dbg.log("select fmt " + Formats.NAMES[fidx] + " -> " + app.prefs.getInt("fmtMask", Formats.TXT));
+                    content.removeAllViews();
+                    renderSettings();
+                }
             } });
             cFmt.addView(fr);
             if (fi < 4) cFmt.addView(Ui.divider(this));
         }
+        cFmt.addView(Ui.divider(this));
+        TextView fdNote = Ui.caption(this, "当前选择：" + Formats.NAMES[0]);
+        for (int fi = 0; fi < 5; fi++) {
+            if ((sel[0] & Formats.bitOf(fi)) != 0) { fdNote.setText("当前选择：" + Formats.NAMES[fi]); break; }
+        }
+        fdNote.setPadding(0, Ui.dp(this, 6), 0, 0);
+        cFmt.addView(fdNote);
         content.addView(cFmt);
 
         LinearLayout c1 = Ui.card(this);
@@ -577,40 +626,6 @@ public class MainActivity extends Activity {
             cApi.addView(saveApiBtn);
         }
         content.addView(cApi);
-
-        // ---- 首行缩进 ----
-        LinearLayout cInd = Ui.card(this);
-        cInd.setLayoutParams(cardLp);
-        cInd.addView(Ui.h2(this, "首行缩进"));
-        final boolean indOn = app.prefs.getBool("indentOn", true);
-        final int indNow = Math.max(1, Math.min(8, app.prefs.getInt("indentChars", 2)));
-        TextView id1 = Ui.caption(this, (indOn ? "已开启" : "已关闭") + " · 每段缩进 " + indNow + " 个全角空格（导出 TXT / EPUB 时生效）");
-        id1.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 6));
-        cInd.addView(id1);
-        LinearLayout indRow = Ui.row(this);
-        Button indToggle = smallButton(indOn ? "关闭首行缩进" : "开启首行缩进", false);
-        indToggle.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            app.prefs.putBool("indentOn", !indOn);
-            content.removeAllViews();
-            renderSettings();
-        } });
-        Button indMinus = smallButton("−", false);
-        indMinus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            app.prefs.putInt("indentChars", Math.max(1, app.prefs.getInt("indentChars", 2) - 1));
-            content.removeAllViews();
-            renderSettings();
-        } });
-        Button indPlus = smallButton("+", false);
-        indPlus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            app.prefs.putInt("indentChars", Math.min(8, app.prefs.getInt("indentChars", 2) + 1));
-            content.removeAllViews();
-            renderSettings();
-        } });
-        indRow.addView(indToggle);
-        indRow.addView(indMinus);
-        indRow.addView(indPlus);
-        cInd.addView(indRow);
-        content.addView(cInd);
 
         // ---- 下载完成后自动导出并清理分章 ----
         LinearLayout cCache = Ui.card(this);

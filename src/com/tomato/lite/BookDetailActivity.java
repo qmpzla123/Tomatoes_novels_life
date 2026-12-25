@@ -338,7 +338,7 @@ public class BookDetailActivity extends Activity {
         io.execute(new Runnable() { public void run() {
             try {
                 final File outDir = app.saveDir();
-                int mask = app.prefs.getInt("fmtMask", Formats.TXT);
+                int mask = Formats.normalizeMask(app.prefs.getInt("fmtMask", Formats.TXT));
                 StringBuilder names = new StringBuilder();
                 for (int i = 0; i < 5; i++) {
                     int bit = Formats.bitOf(i);

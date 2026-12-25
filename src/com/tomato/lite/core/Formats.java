@@ -28,6 +28,17 @@ public final class Formats {
 
     public static int bitOf(int idx) { return BITS[idx]; }
 
+    /** 单选语义的归一化：掩码里只保留第一个选中的格式；一个都没有时回落为 TXT。 */
+    public static int normalizeMask(int mask) {
+        for (int i = 0; i < BITS.length; i++) {
+            if ((mask & BITS[i]) != 0) return BITS[i];
+        }
+        return TXT;
+    }
+
+    /** 第 idx 个格式的单选位（只保留这一位）。 */
+    public static int singleMask(int idx) { return BITS[idx]; }
+
     private static Models.Catalog subCatalog(Models.Catalog c, int fromPos, String suffix) {
         Models.Catalog s2 = new Models.Catalog();
         s2.book = new Models.Book();
