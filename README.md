@@ -1,6 +1,11 @@
 # Tomatoes_novels_life · 番茄下载器 (TomatoLite)
 
 一个给 Android 手机用的**番茄小说下载器**（DSH 辅助生成APK）：
+
+## 下载
+
+安装包不放在仓库里，请到本仓库右侧 **[Releases](../../releases)** 下载 `TomatoLite-<版本>.apk`。
+
  本应用仅供学习参考，不可商用
  全部使用win11的Fluent UI
  使用方法：
@@ -38,7 +43,7 @@ tests/                      命令行自测（FqIntegrationTest / FqStressTest /
 AndroidManifest.xml         清单（含权限声明）
 build.sh                    构建脚本（aapt2 → javac → D8 → zipalign → apksigner）
 assets/fontmap.json         字体映射
-TomatoLite-1.2.0.apk        已构建的成品（Android）
+assets/busybox              随 APK 打包的 BusyBox（64 位 ARM）
 ```
 
 ## 构建
