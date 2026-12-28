@@ -1,21 +1,39 @@
 package com.tomato.lite;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.DownloadManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.Editable;
-import android.text.TextWatcher;
+import android.os.Vibrator;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CompoundButton;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.text.Editable;
+import android.text.TextWatcher;
 
 import com.tomato.lite.core.BookStore;
 import com.tomato.lite.core.Dbg;
@@ -26,6 +44,7 @@ import com.tomato.lite.core.FqClient;
 import com.tomato.lite.core.Models;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -35,23 +54,64 @@ public class MainActivity extends Activity {
     private final ExecutorService io = Executors.newCachedThreadPool();
     private final Handler ui = new Handler(Looper.getMainLooper());
 
-    private LinearLayout tabsRow, content;
+    private LinearLayout tabsRow, content, homeContent, settingsHost, settingsLeft, settingsContent;
+    private FrameLayout bodyHost;
+    private ScrollView mainScroll, settingsScroll;
     private int tab = 0; // 0 library, 1 search, 2 settings
+    private int settingsTab = 0; // 0 基础 1 网络 2 API 3 依赖 4 外观
+    private boolean settingsHostBuilt = false;
+    private final ImageView[] settingsIcons = new ImageView[5];
+    private final TextView[] settingsLabels = new TextView[5];
+    private final LinearLayout[] settingsTabViews = new LinearLayout[5];
     private TextView[] tabViews = new TextView[3];
     private View[] tabLines = new View[3];
     private boolean busy = false;
     private volatile boolean updating = false;
     private TextView updateStatus;
+    private String[][] depsResult;
+    private boolean depsLoading = false;
+    private long depsCheckedAt = 0;
 
     private static final int PERMISSON_REQUEST_CODE = 1001;
+    private static final int REQUEST_FOLDER_TREE = 4201;
+
+    private static final String[] SETTINGS_FULL = {
+            "基础设置与格式", "网络与资源调度", "官方api与第三方api启用", "补齐依赖文件", "外观"
+    };
+    private static final String[] SETTINGS_TAB_LABEL = {
+            "基础设置\n与格式", "网络与\n资源调度", "官方api\n与第三方\napi启用", "补齐依赖\n文件", "外观"
+    };
+    private static final int[] SETTINGS_ICONS = {
+            R.drawable.ic_basic, R.drawable.ic_net, R.drawable.ic_api, R.drawable.ic_deps, R.drawable.ic_theme
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         app = App.get();
+        try {
+            Ui.applyTheme(Ui.resolveDark(this, app.prefs.getString("theme", "light")), app.prefs.getString("accent", "blue"));
+            Formats.setNameMode(app.prefs.getInt("nameMode", 3));
+        } catch (Exception e) { }
+        settingsTab = Math.max(0, Math.min(4, app.prefs.getInt("settingsTab", 0)));
         buildFrame();
-        showTab(0);
+        int startTab = 0;
+        if (savedInstanceState != null) {
+            startTab = savedInstanceState.getInt("tab", 0);
+            settingsTab = Math.max(0, Math.min(4, savedInstanceState.getInt("settingsTab", settingsTab)));
+        } else {
+            int restore = app.prefs.getInt("restoreTab", -1);
+            if (restore >= 0) {
+                startTab = restore;
+                settingsTab = Math.max(0, Math.min(4, app.prefs.getInt("restoreSettingsTab", settingsTab)));
+            }
+        }
+        // 切主题时记下的位置只消费一次，避免下次冷启动还停在上次的设置页
+        app.prefs.putInt("restoreTab", -1);
+        app.prefs.putInt("restoreSettingsTab", -1);
+        showTab(startTab);
         requestStartPermissions();
+        Ui.styleWindow(this);
     }
 
     /** 打开应用时申请系统权限：访问手机存储 + 网络访问。 */
@@ -72,7 +132,7 @@ public class MainActivity extends Activity {
         // Fluent 标题栏：accent 圆角图标块 + 标题 + 副标题
         LinearLayout header = Ui.row(this);
         header.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 6));
-        TextView tile = Ui.text(this, "番", 16, 0xFFFFFFFF, true);
+        TextView tile = Ui.text(this, "番", 16, Ui.ON_ACCENT, true);
         tile.setGravity(Gravity.CENTER);
         tile.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
         tile.setBackground(Ui.round(Ui.ACCENT, 8, this));
@@ -109,14 +169,16 @@ public class MainActivity extends Activity {
         }
         root.addView(tabsRow);
 
-        content = Ui.col(this);
-        ScrollView sv = new ScrollView(this);
-        sv.setFillViewport(true);
+        mainScroll = new ScrollView(this);
+        mainScroll.setFillViewport(true);
+        homeContent = Ui.col(this);
         LinearLayout scrollBody = Ui.col(this);
         scrollBody.setPadding(Ui.dp(this, 14), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 24));
-        scrollBody.addView(content);
-        sv.addView(scrollBody);
-        root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        scrollBody.addView(homeContent);
+        mainScroll.addView(scrollBody);
+        content = homeContent;
+        bodyHost = new FrameLayout(this);
+        root.addView(bodyHost, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
     }
 
@@ -126,10 +188,114 @@ public class MainActivity extends Activity {
             tabViews[i].setTextColor(i == idx ? Ui.TEXT : Ui.TEXT2);
             tabLines[i].setBackgroundColor(i == idx ? Ui.ACCENT : Ui.BG);
         }
+        if (bodyHost == null) return;
+        bodyHost.removeAllViews();
+        if (idx == 0 || idx == 1) {
+            content = homeContent;
+            content.removeAllViews();
+            bodyHost.addView(mainScroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            if (idx == 0) renderLibrary(); else renderSearch();
+        } else {
+            buildSettingsHost();
+            bodyHost.addView(settingsHost, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            content = settingsContent;
+            highlightSettingsTabs();
+            content.removeAllViews();
+            renderSettings();
+        }
+    }
+
+    /** 设置页外框：左侧竖排五大选项卡 + 右侧滚动内容。 */
+    private void buildSettingsHost() {
+        if (settingsHostBuilt) return;
+        settingsHostBuilt = true;
+        settingsHost = Ui.row(this);
+        settingsHost.setBackgroundColor(Ui.BG);
+
+        settingsLeft = Ui.col(this);
+        settingsLeft.setBackgroundColor(Ui.LAYER);
+        settingsLeft.setPadding(Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10));
+        for (int i = 0; i < 5; i++) {
+            final int si = i;
+            LinearLayout t = Ui.col(this);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(Ui.dp(this, 3), Ui.dp(this, 10), Ui.dp(this, 3), Ui.dp(this, 10));
+            ImageView iv = new ImageView(this);
+            iv.setImageResource(SETTINGS_ICONS[i]);
+            int isz = Ui.dp(this, 24);
+            t.addView(iv, new LinearLayout.LayoutParams(isz, isz));
+            TextView lb = Ui.text(this, SETTINGS_TAB_LABEL[i], 11, Ui.TEXT2, false);
+            lb.setGravity(Gravity.CENTER);
+            lb.setLineSpacing(0f, 1.15f);
+            lb.setPadding(0, Ui.dp(this, 5), 0, 0);
+            t.addView(lb, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            t.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { selectSettingsTab(si); }
+            });
+            t.setOnLongClickListener(new View.OnLongClickListener() {
+                public boolean onLongClick(View v) {
+                    try {
+                        Vibrator vb = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                        if (vb != null && vb.hasVibrator()) vb.vibrate(30);
+                    } catch (Exception e) { }
+                    final ImageView ic = settingsIcons[si];
+                    ic.animate().cancel();
+                    ic.setScaleX(1f); ic.setScaleY(1f);
+                    ic.animate().scaleX(1.38f).scaleY(1.38f).setDuration(110)
+                            .withEndAction(new Runnable() {
+                                public void run() {
+                                    ic.animate().scaleX(1f).scaleY(1f).setDuration(160).start();
+                                }
+                            }).start();
+                    Toast.makeText(MainActivity.this, SETTINGS_FULL[si], Toast.LENGTH_SHORT).show();
+                    Dbg.log("settings tab long-press " + si);
+                    return true;
+                }
+            });
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.setMargins(0, 0, 0, Ui.dp(this, 4));
+            settingsLeft.addView(t, tlp);
+            settingsIcons[i] = iv;
+            settingsLabels[i] = lb;
+            settingsTabViews[i] = t;
+        }
+        ScrollView leftScroll = new ScrollView(this);
+        leftScroll.setFillViewport(true);
+        leftScroll.setVerticalScrollBarEnabled(false);
+        leftScroll.setBackgroundColor(Ui.LAYER);
+        leftScroll.addView(settingsLeft, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        settingsHost.addView(leftScroll, new LinearLayout.LayoutParams(Ui.dp(this, 82), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        settingsScroll = new ScrollView(this);
+        settingsScroll.setFillViewport(true);
+        settingsContent = Ui.col(this);
+        settingsContent.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 28));
+        settingsScroll.addView(settingsContent);
+        settingsHost.addView(settingsScroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+    }
+
+    private void selectSettingsTab(int idx) {
+        settingsTab = Math.max(0, Math.min(4, idx));
+        app.prefs.putInt("settingsTab", settingsTab);
+        content = settingsContent;
         content.removeAllViews();
-        if (idx == 0) renderLibrary();
-        else if (idx == 1) renderSearch();
-        else renderSettings();
+        highlightSettingsTabs();
+        renderSettings();
+    }
+
+    private void highlightSettingsTabs() {
+        for (int i = 0; i < 5; i++) {
+            boolean on = i == settingsTab;
+            if (settingsIcons[i] != null) settingsIcons[i].setColorFilter(on ? Ui.ACCENT : Ui.TEXT2);
+            if (settingsLabels[i] != null) {
+                settingsLabels[i].setTextColor(on ? Ui.TEXT : Ui.TEXT2);
+                settingsLabels[i].setTypeface(android.graphics.Typeface.create("sans-serif", on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL));
+            }
+            if (settingsTabViews[i] != null) {
+                if (on) settingsTabViews[i].setBackground(Ui.round(Ui.ACCENT_LIGHT, 8, this));
+                else settingsTabViews[i].setBackground(null);
+            }
+        }
     }
 
     // ---------- Library ----------
@@ -226,18 +392,24 @@ public class MainActivity extends Activity {
                     final boolean needyFail = p != null && p.failed > 0;
                     String exported = "";
                     if (!todo.chapters.isEmpty() && !needyFail) {
+                        Formats.setNameMode(app.prefs.getInt("nameMode", 3));
                         final int ind = app.prefs.getBool("indentOn", true) ? Math.max(0, app.prefs.getInt("indentChars", 2)) : 0;
                         final File outDir = app.saveDir();
                         int mask2 = Formats.normalizeMask(app.prefs.getInt("fmtMask", Formats.TXT));
                         StringBuilder nb = new StringBuilder();
+                        String syncErr = "";
                         for (int fi = 0; fi < 5; fi++) {
                             int fbit = Formats.bitOf(fi);
                             if ((mask2 & fbit) == 0) continue;
                             File f = Formats.export(fbit, app.store, merged, outDir, ind, markPos + 1);
                             if (nb.length() > 0) nb.append("、");
                             nb.append(f.getName());
+                            if (app.hasSaf()) {
+                                try { app.syncToSaf(f); }
+                                catch (Exception se) { syncErr = "；同步到系统文件夹失败：" + se.getMessage(); Dbg.log("update saf sync fail " + se.getMessage()); }
+                            }
                         }
-                        exported = nb.toString();
+                        exported = nb.toString() + syncErr;
                         if (total > 0) {
                             Models.Chapter last = merged.chapters.get(total - 1);
                             merged.lastVolume = last.volumeName;
@@ -283,21 +455,150 @@ public class MainActivity extends Activity {
     }
 
     // ---------- Search ----------
+    private ArrayAdapter<String> spinnerAdapter(final List<String> names) {
+        ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, names) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TextView t = (TextView) (convertView instanceof TextView ? convertView : new TextView(MainActivity.this));
+                t.setText(getItem(position));
+                t.setTextSize(13);
+                t.setTextColor(Ui.TEXT);
+                t.setSingleLine(true);
+                t.setPadding(Ui.dp(MainActivity.this, 8), Ui.dp(MainActivity.this, 4), Ui.dp(MainActivity.this, 8), Ui.dp(MainActivity.this, 4));
+                return t;
+            }
+
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                TextView t = (TextView) (convertView instanceof TextView ? convertView : new TextView(MainActivity.this));
+                t.setText(getItem(position));
+                t.setTextSize(14);
+                t.setTextColor(Ui.TEXT);
+                t.setBackgroundColor(Ui.CARD);
+                t.setPadding(Ui.dp(MainActivity.this, 14), Ui.dp(MainActivity.this, 12), Ui.dp(MainActivity.this, 14), Ui.dp(MainActivity.this, 12));
+                return t;
+            }
+        };
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        return ad;
+    }
+
     private void renderSearch() {
+        final boolean thirdOn = app.prefs.getBool("thirdApiOn", false);
+        final boolean officialOn = app.prefs.getBool("officialApiOn", true);
+        final List<String[]> ps = app.providers();
+        final List<String> pnames = new ArrayList<String>();
+        final List<Integer> pidx = new ArrayList<Integer>();
+        for (int i = 0; i < ps.size(); i++) {
+            if (ps.get(i)[1] != null && !ps.get(i)[1].trim().isEmpty()) {
+                pnames.add(ps.get(i)[0]);
+                pidx.add(i);
+            }
+        }
+        final boolean thirdUsable = thirdOn && !pnames.isEmpty();
+        final boolean[] useThird = {thirdUsable && app.useThirdNow()};
+        if (!officialOn && thirdUsable) useThird[0] = true;
+        final int[] providerSel = {Math.max(0, app.prefs.getInt("apiProvider", 0))};
+
+        // 搜索来源：官方 API / 第三方 API（可同时启用，这里只是本次搜索选择走哪边）
+        LinearLayout srcCard = Ui.card(this);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, 0, 0, Ui.dp(this, 8));
+        srcCard.setLayoutParams(clp);
+        srcCard.addView(Ui.h2(this, "搜索来源"));
+        TextView srcHint = Ui.caption(this, "切换搜索使用的 API 来源；下载与更新默认走番茄官方 API（官方关闭且第三方可用时才走第三方）。");
+        srcHint.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
+        srcCard.addView(srcHint);
+        LinearLayout srcRow = Ui.row(this);
+        final Button bOfficial = smallButton("官方 API", true);
+        final Button bThird = smallButton("第三方 API", false);
+        srcRow.addView(bOfficial);
+        srcRow.addView(bThird);
+        srcCard.addView(srcRow);
+        final LinearLayout pRow = Ui.row(this);
+        pRow.setPadding(0, Ui.dp(this, 6), 0, 0);
+        final Spinner sp = new Spinner(this);
+        sp.setBackground(Ui.inputBg(this));
+        sp.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2));
+        final ArrayAdapter<String> spAd = spinnerAdapter(pnames);
+        sp.setAdapter(spAd);
+        int selPos = 0;
+        for (int k = 0; k < pidx.size(); k++) if (pidx.get(k) == providerSel[0]) { selPos = k; break; }
+        sp.setSelection(selPos);
+        providerSel[0] = pidx.isEmpty() ? 0 : pidx.get(selPos);
+        sp.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (position >= 0 && position < pidx.size()) {
+                    providerSel[0] = pidx.get(position);
+                    app.prefs.putInt("apiProvider", providerSel[0]);
+                }
+            }
+            public void onNothingSelected(AdapterView<?> parent) { }
+        });
+        if (!pnames.isEmpty()) {
+            pRow.addView(sp, new LinearLayout.LayoutParams(0, Ui.dp(this, 42), 1));
+        } else {
+            pRow.addView(Ui.caption(this, thirdOn ? "还没有可用的第三方 API（请到设置里添加地址）" : "第三方 API 未启用（可在设置里打开）"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        srcCard.addView(pRow);
+        final TextView srcNow = Ui.caption(this, "");
+        srcNow.setPadding(0, Ui.dp(this, 6), 0, 0);
+        srcCard.addView(srcNow);
+        content.addView(srcCard);
+
+        final Runnable refreshSrc = new Runnable() {
+            public void run() {
+                bOfficial.setBackground(Ui.btnBg(MainActivity.this, !useThird[0]));
+                bOfficial.setTextColor(!useThird[0] ? Ui.ON_ACCENT : Ui.TEXT);
+                bOfficial.setEnabled(officialOn);
+                bOfficial.setAlpha(officialOn ? 1f : 0.45f);
+                bThird.setBackground(Ui.btnBg(MainActivity.this, useThird[0]));
+                bThird.setTextColor(useThird[0] ? Ui.ON_ACCENT : Ui.TEXT);
+                bThird.setEnabled(thirdUsable);
+                bThird.setAlpha(thirdUsable ? 1f : 0.45f);
+                pRow.setVisibility(useThird[0] && !pnames.isEmpty() ? View.VISIBLE : View.GONE);
+                String pn = pnames.isEmpty() ? "" : pnames.get(0);
+                for (int k = 0; k < pidx.size(); k++) if (pidx.get(k) == providerSel[0]) pn = pnames.get(k);
+                srcNow.setText(useThird[0] ? ("本次搜索：" + pn)
+                        : (officialOn ? "本次搜索：番茄官方 API" : "官方 API 已在设置里关闭，无法选择官方搜索"));
+            }
+        };
+        refreshSrc.run();
+        bOfficial.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            if (!officialOn) {
+                Toast.makeText(MainActivity.this, "官方 API 在设置里已关闭，请到「官方api与第三方api启用」里重新打开", Toast.LENGTH_LONG).show();
+                return;
+            }
+            useThird[0] = false;
+            app.prefs.putBool("useThird", false);
+            refreshSrc.run();
+        } });
+        bThird.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            if (!thirdUsable) {
+                Toast.makeText(MainActivity.this, "第三方 API 未启用或没有可用地址，请到设置里配置", Toast.LENGTH_LONG).show();
+                return;
+            }
+            useThird[0] = true;
+            app.prefs.putBool("useThird", true);
+            refreshSrc.run();
+        } });
+
         LinearLayout bar = Ui.row(this);
         final EditText input = new EditText(this);
         input.setHint("书名 / 作者");
         input.setTextSize(14);
         input.setSingleLine(true);
+        input.setTextColor(Ui.TEXT);
+        input.setHintTextColor(Ui.TEXT3);
         input.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
-        input.setBackgroundResource(R.drawable.input_bg);
+        input.setBackground(Ui.inputBg(this));
         bar.addView(input, new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1));
         Button go = new Button(this);
         go.setText("搜索");
         go.setAllCaps(false);
         go.setTextSize(14);
-        go.setTextColor(0xFFFFFFFF);
-        go.setBackgroundResource(R.drawable.btn_primary);
+        go.setTextColor(Ui.ON_ACCENT);
+        go.setBackground(Ui.btnBg(this, true));
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(Ui.dp(this, 76), Ui.dp(this, 44));
         glp.setMargins(Ui.dp(this, 8), 0, 0, 0);
         go.setLayoutParams(glp);
@@ -314,8 +615,10 @@ public class MainActivity extends Activity {
         bid.setTextSize(13);
         bid.setSingleLine(true);
         bid.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        bid.setTextColor(Ui.TEXT);
+        bid.setHintTextColor(Ui.TEXT3);
         bid.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
-        bid.setBackgroundResource(R.drawable.input_bg);
+        bid.setBackground(Ui.inputBg(this));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, Ui.dp(this, 40), 1);
         blp.setMargins(Ui.dp(this, 6), 0, Ui.dp(this, 6), 0);
         direct.addView(bid, blp);
@@ -324,7 +627,7 @@ public class MainActivity extends Activity {
         go2.setAllCaps(false);
         go2.setTextSize(13);
         go2.setTextColor(Ui.ACCENT);
-        go2.setBackgroundResource(R.drawable.btn_subtle);
+        go2.setBackground(Ui.btnBg(this, false));
         LinearLayout.LayoutParams g2 = new LinearLayout.LayoutParams(Ui.dp(this, 60), Ui.dp(this, 40));
         go2.setLayoutParams(g2);
         go2.setMinWidth(0); go2.setMinimumWidth(0); go2.setPadding(0, 0, 0, 0);
@@ -352,10 +655,13 @@ public class MainActivity extends Activity {
                 go.setEnabled(false);
                 results.removeAllViews();
                 results.addView(Ui.caption(MainActivity.this, "搜索中…"));
+                final boolean useThirdNow = useThird[0];
+                final int pidxNow = providerSel[0];
                 io.execute(new Runnable() {
                     public void run() {
                         try {
-                            final Models.SearchResult sr = app.newClient().search(q, 0, 20);
+                            FqClient client = useThirdNow ? app.newClientFor(true, pidxNow) : app.newClientFor(false, 0);
+                            final Models.SearchResult sr = client.search(q, 0, 20);
                             ui.post(new Runnable() { public void run() {
                                 busy = false; go.setEnabled(true);
                                 results.removeAllViews();
@@ -405,49 +711,133 @@ public class MainActivity extends Activity {
     }
 
     // ---------- Settings ----------
+    /** 按当前 settingsTab 渲染对应的一栏（左侧五大选项卡选哪栏，右侧就画哪栏）。 */
     private void renderSettings() {
-        final LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cardLp.setMargins(0, Ui.dp(this, 10), 0, 0);
+        content.removeAllViews();
+        switch (settingsTab) {
+            case 0: renderSettingsBasic(); break;
+            case 1: renderSettingsNetwork(); break;
+            case 2: renderSettingsApi(); break;
+            case 3: renderSettingsDeps(); break;
+            default: renderSettingsAppearance(); break;
+        }
+    }
 
-        // ---- 基础设置与格式 ----
-        LinearLayout cBase = Ui.card(this);
-        cBase.setLayoutParams(cardLp);
-        cBase.addView(Ui.h2(this, "基础设置与格式"));
-        TextView bd1 = Ui.caption(this, "导出排版：首行缩进开关与缩进字数（导出 TXT / EPUB / PDF / DOCX 时生效）。");
-        bd1.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
-        cBase.addView(bd1);
-        final boolean indOn = app.prefs.getBool("indentOn", true);
-        final int indNow = Math.max(1, Math.min(8, app.prefs.getInt("indentChars", 2)));
-        LinearLayout indRow = Ui.row(this);
-        TextView indLab = Ui.text(this, (indOn ? "首行缩进：开" : "首行缩进：关"), 14, Ui.TEXT, false);
-        indLab.setPadding(0, 0, Ui.dp(this, 8), 0);
-        indRow.addView(indLab);
-        Button indMinus = smallButton("−", false);
-        indMinus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            app.prefs.putInt("indentChars", Math.max(1, app.prefs.getInt("indentChars", 2) - 1));
-            content.removeAllViews();
-            renderSettings();
-        } });
-        Button indPlus = smallButton("+", false);
-        indPlus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            app.prefs.putInt("indentChars", Math.min(8, app.prefs.getInt("indentChars", 2) + 1));
-            content.removeAllViews();
-            renderSettings();
-        } });
-        indRow.addView(indMinus);
-        indRow.addView(Ui.text(this, indNow + " 格", 14, Ui.TEXT, true));
-        indRow.addView(indPlus);
-        Button indToggle = smallButton(indOn ? "关闭" : "开启", false);
-        indToggle.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            app.prefs.putBool("indentOn", !indOn);
-            content.removeAllViews();
-            renderSettings();
-        } });
-        indRow.addView(indToggle);
-        cBase.addView(indRow);
-        content.addView(cBase);
+    private LinearLayout.LayoutParams cardLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, Ui.dp(this, 10), 0, 0);
+        return lp;
+    }
 
-        // ---- 导出格式（单选，至少一个；单独一栏） ----
+    private AlertDialog.Builder dialog() {
+        return new AlertDialog.Builder(this, Ui.dark
+                ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert);
+    }
+
+    private void rerenderSettings() {
+        content.removeAllViews();
+        renderSettings();
+    }
+
+    // ---- 0. 基础设置与格式 ----
+    private void renderSettingsBasic() {
+        LinearLayout.LayoutParams cardLp = cardLp();
+
+        // 保存路径
+        LinearLayout cPath = Ui.card(this);
+        cPath.setLayoutParams(cardLp);
+        cPath.addView(Ui.h2(this, "保存路径"));
+        TextView pd1 = Ui.caption(this, "导出的 TXT / EPUB / PDF / DOCX 保存到这里。默认路径：\n" + App.exportDir(this).getAbsolutePath());
+        pd1.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 6));
+        cPath.addView(pd1);
+        final boolean saf = app.hasSaf();
+        String curPath = app.prefs.getString("saveDir", "");
+        String shownPath;
+        boolean prefUnwritable = false;
+        if (saf) shownPath = "系统文件夹「" + app.safDirName() + "」（导出后自动同步进该文件夹）";
+        else if (curPath == null || curPath.trim().isEmpty()) shownPath = "默认（" + App.exportDir(this).getAbsolutePath() + "）";
+        else {
+            File pd = new File(curPath.trim());
+            if (pd.isDirectory() && App.canWrite(pd)) shownPath = curPath.trim();
+            else { shownPath = "默认（" + App.exportDir(this).getAbsolutePath() + "）"; prefUnwritable = true; }
+        }
+        TextView pd2 = Ui.caption(this, "当前：" + shownPath + (prefUnwritable ? "\n（自定义的路径不可写，已回退默认目录；可用「选择文件夹」授权一个文件夹）" : ""));
+        pd2.setPadding(0, 0, 0, Ui.dp(this, 6));
+        cPath.addView(pd2);
+        LinearLayout pRow = Ui.row(this);
+        final EditText pathInput = new EditText(this);
+        pathInput.setHint("输入新的保存路径");
+        pathInput.setTextSize(13);
+        pathInput.setSingleLine(true);
+        pathInput.setTextColor(Ui.TEXT);
+        pathInput.setHintTextColor(Ui.TEXT3);
+        pathInput.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
+        pathInput.setBackground(Ui.inputBg(this));
+        if (!saf && curPath != null && !curPath.trim().isEmpty()) pathInput.setText(curPath.trim());
+        pRow.addView(pathInput, new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1));
+        Button savePathBtn = smallButton("保存路径", true);
+        savePathBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            String v2 = pathInput.getText().toString().trim();
+            Dbg.log("click savePath text=[" + v2 + "]");
+            if (v2.isEmpty()) {
+                app.prefs.putString("saveDir", "");
+                if (app.hasSaf()) app.clearSaf();
+                Toast.makeText(MainActivity.this, "已恢复默认保存路径：" + App.exportDir(MainActivity.this).getAbsolutePath(), Toast.LENGTH_LONG).show();
+            } else {
+                File nd = new File(v2);
+                if (!nd.exists()) nd.mkdirs();
+                if (!nd.isDirectory()) {
+                    Toast.makeText(MainActivity.this, "这个路径不是文件夹，未保存", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (!App.canWrite(nd)) {
+                    Toast.makeText(MainActivity.this, "这个文件夹不可写，请换一个或点「选择文件夹」", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                app.prefs.putString("saveDir", v2);
+                if (app.hasSaf()) app.clearSaf();
+                Toast.makeText(MainActivity.this, "保存路径已保存", Toast.LENGTH_SHORT).show();
+            }
+            rerenderSettings();
+        } });
+        pRow.addView(savePathBtn);
+        cPath.addView(pRow);
+        LinearLayout pRow2 = Ui.row(this);
+        pRow2.setPadding(0, Ui.dp(this, 8), 0, 0);
+        Button defaultPathBtn = smallButton("恢复默认路径", false);
+        defaultPathBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            app.prefs.putString("saveDir", "");
+            if (app.hasSaf()) app.clearSaf();
+            Dbg.log("restore default saveDir");
+            Toast.makeText(MainActivity.this, "已恢复默认路径：" + App.exportDir(MainActivity.this).getAbsolutePath(), Toast.LENGTH_LONG).show();
+            rerenderSettings();
+        } });
+        pRow2.addView(defaultPathBtn);
+        Button pickFolderBtn = smallButton("选择文件夹", false);
+        pickFolderBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            try {
+                Intent it = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                startActivityForResult(it, REQUEST_FOLDER_TREE);
+            } catch (Exception e) {
+                Toast.makeText(MainActivity.this, "系统文件选择器不可用：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        } });
+        pRow2.addView(pickFolderBtn);
+        if (saf) {
+            Button clearSafBtn = smallButton("取消系统文件夹", false);
+            clearSafBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                app.clearSaf();
+                rerenderSettings();
+            } });
+            pRow2.addView(clearSafBtn);
+        }
+        cPath.addView(pRow2);
+        content.addView(cPath);
+
+        // 导出格式（单选）
         LinearLayout cFmt = Ui.card(this);
         cFmt.setLayoutParams(cardLp);
         cFmt.addView(Ui.h2(this, "导出格式"));
@@ -456,11 +846,10 @@ public class MainActivity extends Activity {
         cFmt.addView(fd1);
         final int fmtMask = Formats.normalizeMask(app.prefs.getInt("fmtMask", Formats.TXT));
         if (fmtMask != app.prefs.getInt("fmtMask", Formats.TXT)) app.prefs.putInt("fmtMask", fmtMask);
-        final int[] sel = new int[]{fmtMask};
         for (int fi = 0; fi < 5; fi++) {
             final int fidx = fi;
             final int fbit = Formats.bitOf(fi);
-            final boolean on = (sel[0] & fbit) != 0;
+            final boolean on = (fmtMask & fbit) != 0;
             LinearLayout fr = Ui.row(this);
             fr.setPadding(Ui.dp(this, 2), Ui.dp(this, 8), Ui.dp(this, 2), Ui.dp(this, 8));
             TextView fmk = Ui.text(this, on ? "●" : "○", 16, on ? Ui.ACCENT : Ui.TEXT3, true);
@@ -470,36 +859,159 @@ public class MainActivity extends Activity {
             fcol.addView(Ui.caption(this, Formats.DISCS[fi]));
             fr.addView(fcol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             fr.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-                // 单选：只有当前不是这一项时才切换（保证始终恰好一个）
                 if ((app.prefs.getInt("fmtMask", Formats.TXT) & fbit) == 0) {
                     app.prefs.putInt("fmtMask", Formats.singleMask(fidx));
                     Dbg.log("select fmt " + Formats.NAMES[fidx] + " -> " + app.prefs.getInt("fmtMask", Formats.TXT));
-                    content.removeAllViews();
-                    renderSettings();
+                    rerenderSettings();
                 }
             } });
             cFmt.addView(fr);
             if (fi < 4) cFmt.addView(Ui.divider(this));
         }
-        cFmt.addView(Ui.divider(this));
         TextView fdNote = Ui.caption(this, "当前选择：" + Formats.NAMES[0]);
         for (int fi = 0; fi < 5; fi++) {
-            if ((sel[0] & Formats.bitOf(fi)) != 0) { fdNote.setText("当前选择：" + Formats.NAMES[fi]); break; }
+            if ((fmtMask & Formats.bitOf(fi)) != 0) { fdNote.setText("当前选择：" + Formats.NAMES[fi]); break; }
         }
         fdNote.setPadding(0, Ui.dp(this, 6), 0, 0);
         cFmt.addView(fdNote);
         content.addView(cFmt);
 
+        // 首行缩进
+        LinearLayout cInd = Ui.card(this);
+        cInd.setLayoutParams(cardLp);
+        cInd.addView(Ui.h2(this, "首行缩进"));
+        final boolean indOn = app.prefs.getBool("indentOn", true);
+        final int indNow = Math.max(1, Math.min(8, app.prefs.getInt("indentChars", 2)));
+        LinearLayout indHead = Ui.row(this);
+        indHead.setPadding(0, Ui.dp(this, 4), 0, 0);
+        LinearLayout indTxt = Ui.col(this);
+        indTxt.addView(Ui.body(this, "导出正文时每段开头缩进"));
+        indTxt.addView(Ui.caption(this, "TXT / EPUB / PDF / DOCX 都生效"));
+        indHead.addView(indTxt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        final Switch indSw = Ui.switchWidget(this, indOn, null);
+        final boolean[] indGuard = {false};
+        indSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton b, boolean v) {
+                if (indGuard[0]) return;
+                app.prefs.putBool("indentOn", v);
+                rerenderSettings();
+            }
+        });
+        indHead.addView(indSw);
+        indHead.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { indSw.performClick(); } });
+        cInd.addView(indHead);
+        if (indOn) {
+            LinearLayout indRow = Ui.row(this);
+            indRow.setPadding(0, Ui.dp(this, 8), 0, 0);
+            Button indMinus = smallButton("−", false);
+            indMinus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                app.prefs.putInt("indentChars", Math.max(1, app.prefs.getInt("indentChars", 2) - 1));
+                rerenderSettings();
+            } });
+            Button indPlus = smallButton("+", false);
+            indPlus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                app.prefs.putInt("indentChars", Math.min(8, app.prefs.getInt("indentChars", 2) + 1));
+                rerenderSettings();
+            } });
+            indRow.addView(indMinus);
+            TextView val = Ui.text(this, indNow + " 格", 15, Ui.TEXT, true);
+            val.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+            indRow.addView(val);
+            indRow.addView(indPlus);
+            cInd.addView(indRow);
+        }
+        content.addView(cInd);
+
+        // 默认书名
+        LinearLayout cName = Ui.card(this);
+        cName.setLayoutParams(cardLp);
+        cName.addView(Ui.h2(this, "默认书名"));
+        TextView nd = Ui.caption(this, "导出文件与「散装」文件夹用哪种名字。");
+        nd.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 8));
+        cName.addView(nd);
+        final int nameMode = Math.max(0, Math.min(3, app.prefs.getInt("nameMode", 3)));
+        for (int mi = 0; mi < Formats.NAME_MODES.length; mi++) {
+            final int midx = mi;
+            final boolean on = midx == nameMode;
+            LinearLayout nr = Ui.row(this);
+            nr.setPadding(Ui.dp(this, 2), Ui.dp(this, 9), Ui.dp(this, 2), Ui.dp(this, 9));
+            nr.addView(Ui.text(this, on ? "●" : "○", 16, on ? Ui.ACCENT : Ui.TEXT3, true));
+            LinearLayout ncol = Ui.col(this);
+            ncol.addView(Ui.text(this, Formats.NAME_MODES[mi], 15, Ui.TEXT, true));
+            ncol.addView(Ui.caption(this, "示例：" + exampleName(mi)));
+            nr.addView(ncol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            nr.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                app.prefs.putInt("nameMode", midx);
+                Formats.setNameMode(midx);
+                Dbg.log("select nameMode " + midx);
+                rerenderSettings();
+            } });
+            cName.addView(nr);
+            if (mi < Formats.NAME_MODES.length - 1) cName.addView(Ui.divider(this));
+        }
+        content.addView(cName);
+
+        // 自动清理缓存
+        LinearLayout cCache = Ui.card(this);
+        cCache.setLayoutParams(cardLp);
+        cCache.addView(Ui.h2(this, "自动清理缓存"));
+        final boolean autoCleanCh = app.prefs.getBool("autoCleanChapters", true);
+        LinearLayout acHead = Ui.row(this);
+        acHead.setPadding(0, Ui.dp(this, 4), 0, 0);
+        LinearLayout acCol = Ui.col(this);
+        acCol.addView(Ui.body(this, "下载完成后自动清理分章缓存"));
+        acCol.addView(Ui.caption(this, autoCleanCh
+                ? "已开启：先自动导出，再删掉 library/<书号>/chapters 下的分章文件（book.json 与导出文件不动）"
+                : "已关闭：保留 library 里的分章文件"));
+        acHead.addView(acCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Switch acSw = Ui.switchWidget(this, autoCleanCh, null);
+        acSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton b, boolean v) {
+                app.prefs.putBool("autoCleanChapters", v);
+                rerenderSettings();
+            }
+        });
+        acHead.addView(acSw);
+        acHead.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { acSw.performClick(); } });
+        cCache.addView(acHead);
+        LinearLayout cacheRow = Ui.row(this);
+        cacheRow.setPadding(0, Ui.dp(this, 8), 0, 0);
+        final TextView cacheInfo = Ui.caption(this, "临时缓存：" + Ui.human(app.cacheBytes() / 1024) + " KB");
+        cacheRow.addView(cacheInfo, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button clearCacheBtn = smallButton("立即清理缓存", false);
+        clearCacheBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            final int n = app.clearCache();
+            Toast.makeText(MainActivity.this, "已清理 " + n + " 项缓存", Toast.LENGTH_SHORT).show();
+            rerenderSettings();
+        } });
+        cacheRow.addView(clearCacheBtn);
+        cCache.addView(cacheRow);
+        content.addView(cCache);
+    }
+
+    private String exampleName(int mode) {
+        Models.Catalog c = new Models.Catalog();
+        Models.Book b = new Models.Book();
+        b.bookId = "7123456789";
+        b.title = "示例书名";
+        b.author = "示例作者";
+        c.book = b;
+        return Formats.bookBaseFor(c, mode) + ".txt";
+    }
+
+    // ---- 1. 网络与资源调度 ----
+    private void renderSettingsNetwork() {
+        LinearLayout.LayoutParams cardLp = cardLp();
         LinearLayout c1 = Ui.card(this);
         c1.setLayoutParams(cardLp);
+        c1.addView(Ui.h2(this, "并行下载线程"));
+        TextView d1 = Ui.caption(this, "默认 8，最高 64；越多越快，也越易触发风控。改完对下一次下载生效。");
+        d1.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
+        c1.addView(d1);
         LinearLayout row = Ui.row(this);
-        LinearLayout c1l = Ui.col(this);
-        c1l.addView(Ui.h2(this, "并行下载线程"));
-        TextView d1 = Ui.caption(this, "默认 8，最高 64；越多越快，也越易触发风控");
-        d1.setPadding(0, Ui.dp(this, 2), 0, 0);
-        c1l.addView(d1);
-        row.addView(c1l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         final int[] threads = {app.prefs.getInt("threads", DownloadEngine.DEFAULT_THREADS)};
+        if (threads[0] < 1) threads[0] = DownloadEngine.DEFAULT_THREADS;
+        if (threads[0] > DownloadEngine.MAX_THREADS) threads[0] = DownloadEngine.MAX_THREADS;
         final TextView val = Ui.text(this, threads[0] + " 线程", 15, Ui.TEXT, true);
         val.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
         Button minus = smallButton("−", false);
@@ -518,149 +1030,606 @@ public class MainActivity extends Activity {
         c1.addView(row);
         content.addView(c1);
 
-        // ---- 保存路径 ----
-        LinearLayout cPath = Ui.card(this);
-        cPath.setLayoutParams(cardLp);
-        cPath.addView(Ui.h2(this, "保存路径"));
-        TextView pd1 = Ui.caption(this, "导出的 TXT / EPUB 保存到这个目录。留空 = 默认导出目录。");
-        pd1.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 6));
-        cPath.addView(pd1);
-        String curPath = app.prefs.getString("saveDir", "");
-        String shownPath = (curPath == null || curPath.trim().isEmpty())
-                ? App.exportDir(this).getAbsolutePath() + "（默认）" : curPath.trim();
-        TextView pd2 = Ui.caption(this, "当前：" + shownPath);
-        pd2.setPadding(0, 0, 0, Ui.dp(this, 6));
-        cPath.addView(pd2);
-        LinearLayout pRow = Ui.row(this);
-        final EditText pathInput = new EditText(this);
-        pathInput.setHint("输入新的保存路径，留空 = 默认");
-        pathInput.setTextSize(13);
-        pathInput.setSingleLine(true);
-        pathInput.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
-        pathInput.setBackgroundResource(R.drawable.input_bg);
-        pRow.addView(pathInput, new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1));
-        Button savePathBtn = smallButton("保存路径", true);
-        savePathBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            String v2 = pathInput.getText().toString().trim();
-            Dbg.log("click savePath text=[" + v2 + "]");
-            app.prefs.putString("saveDir", v2);
-            Dbg.log("saveDir now=[" + app.prefs.getString("saveDir", "") + "]");
-            Toast.makeText(MainActivity.this, v2.isEmpty() ? "已恢复默认保存路径" : "保存路径已保存", Toast.LENGTH_SHORT).show();
-            content.removeAllViews();
-            renderSettings();
-        } });
-        pRow.addView(savePathBtn);
-        cPath.addView(pRow);
-        Button presetPathBtn = smallButton("用 Download/DSH-Go", false);
-        presetPathBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            app.prefs.putString("saveDir", "/sdcard/Download/DSH-Go");
-            Dbg.log("preset saveDir=/sdcard/Download/DSH-Go");
-            Toast.makeText(MainActivity.this, "保存路径已设为 /sdcard/Download/DSH-Go", Toast.LENGTH_SHORT).show();
-            content.removeAllViews();
-            renderSettings();
-        } });
-        cPath.addView(presetPathBtn);
-        content.addView(cPath);
-
-        // ---- API 自定义 ----
-        LinearLayout cApi = Ui.card(this);
-        cApi.setLayoutParams(cardLp);
-        cApi.addView(Ui.h2(this, "API 自定义"));
-        final String apiMode = app.prefs.getString("apiMode", "fanqie");
-        final boolean third = "third".equals(apiMode);
-        TextView ad1 = Ui.caption(this, third ? "当前：第三方 API" : "当前：番茄官方 API");
-        ad1.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 6));
-        cApi.addView(ad1);
-        LinearLayout apiRow = Ui.row(this);
-        Button bFan = smallButton("用番茄官方 API", false);
-        bFan.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            app.prefs.putString("apiMode", "fanqie");
-            content.removeAllViews();
-            renderSettings();
-        } });
-        Button bThird = smallButton("用第三方 API", false);
-        bThird.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            app.prefs.putString("apiMode", "third");
-            content.removeAllViews();
-            renderSettings();
-        } });
-        apiRow.addView(bFan);
-        apiRow.addView(bThird);
-        cApi.addView(apiRow);
-        if (third) {
-            TextView ad2 = Ui.caption(this, "第三方 API 需兼容番茄同一套接口路径（/reading/...），地址填域名前缀即可。");
-            ad2.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 4));
-            cApi.addView(ad2);
-            LinearLayout bRow = Ui.row(this);
-            final EditText baseInput = new EditText(this);
-            baseInput.setHint("API 地址，如 https://api.example.com");
-            baseInput.setTextSize(13);
-            baseInput.setSingleLine(true);
-            baseInput.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
-            baseInput.setBackgroundResource(R.drawable.input_bg);
-            bRow.addView(baseInput, new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1));
-            cApi.addView(bRow);
-            LinearLayout tRow = Ui.row(this);
-            final EditText tokenInput = new EditText(this);
-            tokenInput.setHint("Token（可选）");
-            tokenInput.setTextSize(13);
-            tokenInput.setSingleLine(true);
-            tokenInput.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
-            tokenInput.setBackgroundResource(R.drawable.input_bg);
-            tRow.addView(tokenInput, new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1));
-            cApi.addView(tRow);
-            String curBase = app.prefs.getString("apiBase", "");
-            TextView ad3 = Ui.caption(this, "已存地址：" + (curBase == null || curBase.isEmpty() ? "（未填）" : curBase));
-            ad3.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
-            cApi.addView(ad3);
-            Button saveApiBtn = smallButton("保存 API 设置", true);
-            saveApiBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-                String b2 = baseInput.getText().toString().trim();
-                String t2 = tokenInput.getText().toString().trim();
-                app.prefs.putString("apiBase", b2);
-                app.prefs.putString("apiToken", t2);
-                Toast.makeText(MainActivity.this, b2.isEmpty() ? "API 地址为空，仍走番茄官方 API" : "第三方 API 已保存", Toast.LENGTH_SHORT).show();
-                content.removeAllViews();
-                renderSettings();
-            } });
-            cApi.addView(saveApiBtn);
-        }
-        content.addView(cApi);
-
-        // ---- 下载完成后自动导出并清理分章 ----
-        LinearLayout cCache = Ui.card(this);
-        cCache.setLayoutParams(cardLp);
-        cCache.addView(Ui.h2(this, "下载完成后自动导出并清理分章"));
-        final boolean autoCleanCh = app.prefs.getBool("autoCleanChapters", true);
-        TextView cd1 = Ui.caption(this, autoCleanCh
-                ? "已开启：每次下载完成后，自动导出 TXT 到保存路径，然后删掉这本书在 library/<书号>/chapters 下的分章文件（book.json 和导出文件不动）"
-                : "已关闭：下载完成后保留 library 里的分章文件");
-        cd1.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 6));
-        cCache.addView(cd1);
-        Button cBtn = smallButton(autoCleanCh ? "关闭自动清理分章" : "开启自动清理分章", false);
-        cBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            app.prefs.putBool("autoCleanChapters", !autoCleanCh);
-            content.removeAllViews();
-            renderSettings();
-        } });
-        cCache.addView(cBtn);
-        content.addView(cCache);
-
         LinearLayout c2 = Ui.card(this);
         c2.setLayoutParams(cardLp);
-        c2.addView(Ui.h2(this, "说明"));
-        TextView t = Ui.body(this, "• 本工具只用于下载小说和导出，不提供在线阅读。\n• 默认不下载封面、不下载评论。\n• 导出目录：默认应用私有 exports 目录，可在「保存路径」里改。\n• 每本下载过的书在 library 里只留一份明文记录（<书号>_<书名>.txt，记已下载到哪卷哪章），不含正文。\n• 章节内容来自番茄 APP 网关；加载 / 搜索 / 下载失败会自动重试，最多 5 次，全部失败会弹通知。");
+        c2.addView(Ui.h2(this, "调度说明"));
+        TextView t = Ui.body(this, "• 下载引擎按线程数并发抓取章节，失败自动重试，最多 5 次。\n• 线程数过高更容易被网关限流，建议 4–16。\n• 搜索与目录请求不受线程数影响。");
         t.setPadding(0, Ui.dp(this, 6), 0, 0);
         c2.addView(t);
         content.addView(c2);
+    }
 
-        LinearLayout c3 = Ui.card(this);
-        c3.setLayoutParams(cardLp);
-        c3.addView(Ui.h2(this, "存储"));
-        TextView dir = Ui.caption(this, app.store.root().getAbsolutePath());
-        dir.setPadding(0, Ui.dp(this, 4), 0, 0);
-        c3.addView(dir);
-        content.addView(c3);
+    // ---- 2. 官方 API 与第三方 API ----
+    private void renderSettingsApi() {
+        LinearLayout.LayoutParams cardLp = cardLp();
+        final boolean officialOn = app.prefs.getBool("officialApiOn", true);
+        final boolean thirdOn = app.prefs.getBool("thirdApiOn", false);
+        final List<String[]> ps = app.providers();
+        int selIdx = app.prefs.getInt("apiProvider", 0);
+        if (selIdx < 0 || selIdx >= ps.size()) selIdx = 0;
+
+        LinearLayout cSwi = Ui.card(this);
+        cSwi.setLayoutParams(cardLp);
+        cSwi.addView(Ui.h2(this, "API 启用"));
+        TextView swd = Ui.caption(this, "两个开关相互独立，可以同时开启。下载与更新默认走番茄官方 API；官方 API 始终可用。");
+        swd.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
+        cSwi.addView(swd);
+
+        LinearLayout offRow = Ui.row(this);
+        offRow.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+        LinearLayout offCol = Ui.col(this);
+        offCol.addView(Ui.text(this, "番茄官方 API", 15, Ui.TEXT, true));
+        offCol.addView(Ui.caption(this, officialOn ? "已启用（推荐保持开启）" : "已关闭：只有第三方 API 可用时才会走第三方"));
+        offRow.addView(offCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        final Switch swOff = Ui.switchWidget(this, officialOn, null);
+        final boolean[] offGuard = {false};
+        swOff.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton b, boolean v) {
+                if (offGuard[0]) return;
+                if (!v && !app.hasUsableProvider()) {
+                    offGuard[0] = true;
+                    b.setChecked(true);
+                    offGuard[0] = false;
+                    dialog().setTitle("官方 API 不能关闭")
+                            .setMessage("还没有可用的第三方 API（需打开第三方开关并至少填一个地址）。\n关闭官方 API 后将无法搜索和下载，所以这次保持不变。")
+                            .setPositiveButton("知道了", null).show();
+                    return;
+                }
+                app.prefs.putBool("officialApiOn", v);
+                Dbg.log("officialApiOn=" + v);
+                rerenderSettings();
+            }
+        });
+        offRow.addView(swOff);
+        offRow.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { swOff.performClick(); } });
+        cSwi.addView(offRow);
+        cSwi.addView(Ui.divider(this));
+
+        LinearLayout thirdRow = Ui.row(this);
+        thirdRow.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+        LinearLayout thirdCol = Ui.col(this);
+        thirdCol.addView(Ui.text(this, "第三方 API", 15, Ui.TEXT, true));
+        thirdCol.addView(Ui.caption(this, thirdOn ? "已启用" : "已关闭"));
+        thirdRow.addView(thirdCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        final Switch swThird = Ui.switchWidget(this, thirdOn, null);
+        final boolean[] thirdGuard = {false};
+        swThird.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton b, boolean v) {
+                if (thirdGuard[0]) return;
+                if (!v && !app.prefs.getBool("officialApiOn", true)) {
+                    thirdGuard[0] = true;
+                    b.setChecked(true);
+                    thirdGuard[0] = false;
+                    dialog().setTitle("不能同时关闭")
+                            .setMessage("官方 API 已关闭。至少保留一个可用的 API，否则无法搜索和下载。")
+                            .setPositiveButton("知道了", null).show();
+                    return;
+                }
+                if (v) {
+                    dialog().setTitle("启用第三方 API？")
+                            .setMessage("第三方 API 不是番茄官方服务，地址和令牌由你自行填写与负责。\n请只使用来源可信的接口；官方 API 会保持可用，不会因此失效。")
+                            .setPositiveButton("启用", new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d, int w) {
+                                    app.prefs.putBool("thirdApiOn", true);
+                                    Dbg.log("thirdApiOn=true");
+                                    rerenderSettings();
+                                }
+                            })
+                            .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d, int w) {
+                                    thirdGuard[0] = true;
+                                    swThird.setChecked(false);
+                                    thirdGuard[0] = false;
+                                }
+                            }).show();
+                } else {
+                    app.prefs.putBool("thirdApiOn", false);
+                    Dbg.log("thirdApiOn=false");
+                    rerenderSettings();
+                }
+            }
+        });
+        thirdRow.addView(swThird);
+        thirdRow.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { swThird.performClick(); } });
+        cSwi.addView(thirdRow);
+        content.addView(cSwi);
+
+        // 第三方 API 列表
+        LinearLayout cList = Ui.card(this);
+        cList.setLayoutParams(cardLp);
+        cList.addView(Ui.h2(this, "第三方 API 列表"));
+        TextView ld = Ui.caption(this, "需兼容番茄同一套接口路径（/reading/...），地址填域名前缀即可。");
+        ld.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 8));
+        cList.addView(ld);
+        if (!thirdOn) {
+            TextView hint = Ui.caption(this, "第三方 API 未启用：上面的开关打开后，列表与搜索页的第三方选项才可使用。");
+            hint.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+            cList.addView(hint);
+        }
+        if (ps.isEmpty()) {
+            TextView none = Ui.caption(this, "还没有第三方 API，点下面「添加第三方 API」新建一条。");
+            none.setPadding(0, 0, 0, Ui.dp(this, 6));
+            cList.addView(none);
+        }
+        for (int i = 0; i < ps.size(); i++) {
+            final int idx = i;
+            final String[] pr = ps.get(i);
+            final boolean selected = thirdOn && idx == selIdx;
+            LinearLayout row = Ui.row(this);
+            row.setPadding(Ui.dp(this, 2), Ui.dp(this, 9), Ui.dp(this, 2), Ui.dp(this, 9));
+            TextView mk = Ui.text(this, selected ? "●" : "○", 16, selected ? Ui.ACCENT : Ui.TEXT3, true);
+            row.addView(mk);
+            LinearLayout col = Ui.col(this);
+            col.addView(Ui.text(this, pr[0] + (selected ? "（当前）" : ""), 15, Ui.TEXT, true));
+            col.addView(Ui.caption(this, pr[1] + (pr[2] != null && !pr[2].isEmpty() ? "  ·  已填令牌" : "  ·  无令牌")));
+            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            row.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                if (!app.prefs.getBool("thirdApiOn", false)) {
+                    Toast.makeText(MainActivity.this, "请先打开第三方 API 开关", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                app.prefs.putInt("apiProvider", idx);
+                rerenderSettings();
+            } });
+            TextView edit = Ui.text(this, "编辑", 13, Ui.ACCENT, true);
+            edit.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
+            edit.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { editProviderDialog(idx, ps); } });
+            row.addView(edit);
+            TextView del = Ui.text(this, "删除", 13, Ui.DANGER, true);
+            del.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 2), Ui.dp(this, 4));
+            del.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                dialog().setTitle("删除第三方 API")
+                        .setMessage("删除「" + ps.get(idx)[0] + "」？")
+                        .setPositiveButton("删除", new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d, int w) {
+                                List<String[]> list = app.providers();
+                                if (idx >= 0 && idx < list.size()) list.remove(idx);
+                                app.saveProviders(list);
+                                int cur = app.prefs.getInt("apiProvider", 0);
+                                if (cur >= list.size()) cur = Math.max(0, list.size() - 1);
+                                app.prefs.putInt("apiProvider", cur);
+                                boolean stillUsable = false;
+                                for (int k = 0; k < list.size(); k++) {
+                                    if (list.get(k)[1] != null && !list.get(k)[1].trim().isEmpty()) stillUsable = true;
+                                }
+                                if (!stillUsable && !app.prefs.getBool("officialApiOn", true)) {
+                                    app.prefs.putBool("officialApiOn", true);
+                                    Toast.makeText(MainActivity.this, "已没有可用的第三方 API，已自动重新开启官方 API", Toast.LENGTH_LONG).show();
+                                }
+                                rerenderSettings();
+                            }
+                        })
+                        .setNegativeButton("取消", null).show();
+            } });
+            row.addView(del);
+            cList.addView(row);
+            if (i < ps.size() - 1) cList.addView(Ui.divider(this));
+        }
+        Button addBtn = smallButton("添加第三方 API", true);
+        LinearLayout addRow = Ui.row(this);
+        addRow.setPadding(0, Ui.dp(this, 8), 0, 0);
+        addRow.addView(addBtn);
+        addBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { editProviderDialog(-1, ps); } });
+        cList.addView(addRow);
+        content.addView(cList);
+
+        LinearLayout cNote = Ui.card(this);
+        cNote.setLayoutParams(cardLp);
+        cNote.addView(Ui.h2(this, "说明"));
+        TextView t = Ui.body(this, "• 下载与更新默认始终走番茄官方 API；关闭官方 API 需要先有可用的第三方 API。\n• 搜索页可切换本次搜索用「官方 / 第三方」并选择具体某个第三方 API。\n• 配置损坏或第三方地址为空时会自动回退番茄官方 API，不会导致下不了书。");
+        t.setPadding(0, Ui.dp(this, 6), 0, 0);
+        cNote.addView(t);
+        content.addView(cNote);
+    }
+
+    /** 添加（idx=-1）或编辑一条第三方 API。 */
+    private void editProviderDialog(final int idx, final List<String[]> ps) {
+        final boolean isNew = idx < 0;
+        String[] cur = isNew ? new String[]{"", "", "", ""} : ps.get(idx);
+        LinearLayout box = Ui.col(this);
+        box.setPadding(Ui.dp(this, 20), Ui.dp(this, 6), Ui.dp(this, 20), 0);
+        final EditText nameInput = new EditText(this);
+        nameInput.setHint("名称（如：我的中转）");
+        nameInput.setText(cur[0]);
+        nameInput.setSingleLine(true);
+        nameInput.setTextSize(14);
+        nameInput.setTextColor(Ui.TEXT);
+        nameInput.setHintTextColor(Ui.TEXT3);
+        nameInput.setBackground(Ui.inputBg(this));
+        nameInput.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
+        box.addView(nameInput, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44)));
+        final EditText baseInput = new EditText(this);
+        baseInput.setHint("API 地址，如 https://api.example.com");
+        baseInput.setText(cur[1]);
+        baseInput.setSingleLine(true);
+        baseInput.setTextSize(14);
+        baseInput.setTextColor(Ui.TEXT);
+        baseInput.setHintTextColor(Ui.TEXT3);
+        baseInput.setBackground(Ui.inputBg(this));
+        baseInput.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
+        blp.setMargins(0, Ui.dp(this, 8), 0, 0);
+        box.addView(baseInput, blp);
+        final EditText tokenInput = new EditText(this);
+        tokenInput.setHint("Token（可选）");
+        tokenInput.setText(cur[2]);
+        tokenInput.setSingleLine(true);
+        tokenInput.setTextSize(14);
+        tokenInput.setTextColor(Ui.TEXT);
+        tokenInput.setHintTextColor(Ui.TEXT3);
+        tokenInput.setBackground(Ui.inputBg(this));
+        tokenInput.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
+        tlp.setMargins(0, Ui.dp(this, 8), 0, 0);
+        box.addView(tokenInput, tlp);
+        final AlertDialog.Builder b = dialog();
+        b.setTitle(isNew ? "添加第三方 API" : "编辑第三方 API");
+        b.setView(box);
+        b.setPositiveButton("保存", null);
+        b.setNegativeButton("取消", null);
+        final AlertDialog dlg = b.create();
+        dlg.setOnShowListener(new DialogInterface.OnShowListener() {
+            public void onShow(DialogInterface d) {
+                ((AlertDialog) d).getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        String name = nameInput.getText().toString().trim();
+                        String base = baseInput.getText().toString().trim();
+                        String token = tokenInput.getText().toString().trim();
+                        if (base.isEmpty()) {
+                            Toast.makeText(MainActivity.this, "API 地址不能为空", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        if (name.isEmpty()) name = "第三方 " + ((idx < 0 ? ps.size() : idx) + 1);
+                        List<String[]> list = app.providers();
+                        if (idx >= 0 && idx < list.size()) {
+                            String id = list.get(idx).length > 3 ? list.get(idx)[3] : ("p" + idx);
+                            list.set(idx, new String[]{name, base, token, id});
+                        } else {
+                            list.add(new String[]{name, base, token, "p" + System.currentTimeMillis()});
+                            app.prefs.putInt("apiProvider", list.size() - 1);
+                        }
+                        app.saveProviders(list);
+                        Dbg.log("provider saved: " + name + " base=" + base);
+                        dlg.dismiss();
+                        rerenderSettings();
+                    }
+                });
+            }
+        });
+        dlg.show();
+    }
+
+    // ---- 3. 补齐依赖文件 ----
+    private void renderSettingsDeps() {
+        LinearLayout.LayoutParams cardLp = cardLp();
+        LinearLayout cIntro = Ui.card(this);
+        cIntro.setLayoutParams(cardLp);
+        cIntro.addView(Ui.h2(this, "补齐依赖文件"));
+        TextView it = Ui.body(this, "检查设备里是否能调用 Java、Python、Node.js、Git、BusyBox。\n• 本应用下载与导出不需要这些工具，这里按需补全，供其他脚本/工作流使用。\n• 检测是真实执行一次 `--version`；只有真的能运行才会标「已安装 / 已补全」。");
+        it.setPadding(0, Ui.dp(this, 6), 0, 0);
+        cIntro.addView(it);
+        content.addView(cIntro);
+
+        if (depsResult == null) {
+            if (!depsLoading) {
+                depsLoading = true;
+                LinearLayout cLoad = Ui.card(this);
+                cLoad.setLayoutParams(cardLp);
+                cLoad.addView(Ui.h2(this, "正在检测…"));
+                cLoad.addView(Ui.caption(this, "依次试跑各工具，最长约 20 秒。"));
+                content.addView(cLoad);
+                io.execute(new Runnable() {
+                    public void run() {
+                        final String[][] r = toRows(Deps.check(MainActivity.this));
+                        depsLoading = false;
+                        depsCheckedAt = System.currentTimeMillis();
+                        ui.post(new Runnable() {
+                            public void run() {
+                                depsResult = r;
+                                if (tab == 2 && settingsTab == 3) rerenderSettings();
+                            }
+                        });
+                    }
+                });
+            } else {
+                LinearLayout cLoad = Ui.card(this);
+                cLoad.setLayoutParams(cardLp);
+                cLoad.addView(Ui.h2(this, "正在检测…"));
+                cLoad.addView(Ui.caption(this, "依次试跑各工具，最长约 20 秒。"));
+                content.addView(cLoad);
+            }
+            return;
+        }
+
+        for (int i = 0; i < depsResult.length; i++) {
+            final String id = depsResult[i][0];
+            final String name = depsResult[i][1];
+            final boolean ok = "1".equals(depsResult[i][2]);
+            final boolean found = "1".equals(depsResult[i][3]);
+            final String path = depsResult[i][4];
+            final String version = depsResult[i][5];
+            LinearLayout c = Ui.card(this);
+            c.setLayoutParams(cardLp);
+            LinearLayout head = Ui.row(this);
+            LinearLayout col = Ui.col(this);
+            col.addView(Ui.text(this, name, 16, Ui.TEXT, true));
+            if (ok) {
+                col.addView(Ui.caption(this, "已安装" + (version.isEmpty() ? "" : " · " + version)));
+                TextView pth = Ui.caption(this, path);
+                pth.setTextColor(Ui.TEXT3);
+                col.addView(pth);
+            } else if (found) {
+                col.addView(Ui.caption(this, "找到文件但无法运行：" + version));
+                TextView pth = Ui.caption(this, path);
+                pth.setTextColor(Ui.TEXT3);
+                col.addView(pth);
+            } else {
+                col.addView(Ui.caption(this, "未检测到"));
+            }
+            head.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView badge = Ui.pill(this, ok ? "已就绪" : "缺失", ok ? Ui.ACCENT_LIGHT : Ui.STROKE, ok ? Ui.ACCENT : Ui.TEXT2);
+            head.addView(badge);
+            c.addView(head);
+            LinearLayout btns = Ui.row(this);
+            btns.setPadding(0, Ui.dp(this, 8), 0, 0);
+            if (!ok) {
+                Button fix = smallButton("busybox".equals(id) ? "一键补全 BusyBox" : "安装方法 / 补全", true);
+                fix.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                    if ("busybox".equals(id)) installBusyboxNow(); else toolHelpDialog(name, id);
+                } });
+                btns.addView(fix);
+            }
+            Button reBtn = smallButton("重新检测", false);
+            reBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                depsResult = null;
+                rerenderSettings();
+            } });
+            btns.addView(reBtn);
+            c.addView(btns);
+            content.addView(c);
+        }
+
+        LinearLayout cNote = Ui.card(this);
+        cNote.setLayoutParams(cardLp);
+        cNote.addView(Ui.h2(this, "怎么补齐？"));
+        String abi = "";
+        try {
+            String[] abis = android.os.Build.SUPPORTED_ABIS;
+            if (abis != null && abis.length > 0) abi = abis[0];
+        } catch (Exception e) { }
+        String abiNote = "arm64-v8a".equals(abi)
+                ? "• 本机 CPU 架构：" + abi + "，与自带 BusyBox 匹配。"
+                : "• 本机 CPU 架构：" + (abi.isEmpty() ? "未知" : abi) + "；自带 BusyBox 是 64 位 ARM（arm64-v8a）版本，试跑不通过时会如实显示「找到文件但无法运行」。";
+        TextView t = Ui.body(this, "• BusyBox：APK 自带，点「一键补全 BusyBox」会释放到应用私有目录并立刻试跑；只有试跑成功才算补全。\n• Java / Python / Node.js / Git：Android 系统本身不带这些运行时，需在 Termux 等终端环境里安装。点对应按钮会打开 Termux 并复制安装命令；没有 Termux 时会给出下载入口。\n• Termux 里装的工具只在 Termux 内可用，本应用的检测看不到它们——这是 Android 的隔离限制，不是检测失败。\n" + abiNote);
+        t.setPadding(0, Ui.dp(this, 6), 0, 0);
+        cNote.addView(t);
+        content.addView(cNote);
+    }
+
+    private String[][] toRows(Deps.Item[] items) {
+        String[][] r = new String[items.length][6];
+        for (int i = 0; i < items.length; i++) {
+            Deps.Item it = items[i];
+            r[i][0] = Deps.IDS[i];
+            r[i][1] = Deps.DISPLAY[i];
+            r[i][2] = it.ok ? "1" : "0";
+            r[i][3] = it.found ? "1" : "0";
+            r[i][4] = it.path == null ? "" : it.path;
+            r[i][5] = it.version == null ? "" : it.version;
+        }
+        return r;
+    }
+
+    /** BusyBox 一键补全：释放资产 → chmod +x → 立刻试跑 → 如实报告。 */
+    private void installBusyboxNow() {
+        Toast.makeText(this, "正在释放 BusyBox…", Toast.LENGTH_SHORT).show();
+        io.execute(new Runnable() {
+            public void run() {
+                String msg;
+                boolean ok = false;
+                try {
+                    File out = Deps.installBusybox(MainActivity.this);
+                    String r = Deps.probe(out, new String[]{});
+                    ok = r.startsWith("OK");
+                    msg = ok ? "BusyBox 已补全：" + r.substring(3).trim() : "已释放到应用私有目录，但系统不允许运行：" + r;
+                    Dbg.log("busybox install ok=" + ok + " " + r);
+                } catch (Throwable e) {
+                    msg = "BusyBox 补全失败：" + e.getMessage();
+                    Dbg.log("busybox install err " + e.getMessage());
+                }
+                final String fmsg = msg;
+                final boolean fok = ok;
+                ui.post(new Runnable() { public void run() {
+                    Toast.makeText(MainActivity.this, fmsg, Toast.LENGTH_LONG).show();
+                    depsResult = null;
+                    if (tab == 2 && settingsTab == 3) rerenderSettings();
+                } });
+            }
+        });
+    }
+
+    /** Java/Python/Node/Git 的补全：引导到 Termux（本机隔离，应用无法直接读出它们的文件）。 */
+    private void toolHelpDialog(final String name, final String id) {
+        String pkg = "python";
+        if ("java".equals(id)) pkg = "openjdk-17";
+        else if ("node".equals(id)) pkg = "nodejs";
+        else if ("git".equals(id)) pkg = "git";
+        final String cmd = "pkg update -y && pkg install -y " + pkg;
+        boolean hasTermux = false;
+        try {
+            hasTermux = getPackageManager().getLaunchIntentForPackage("com.termux") != null;
+        } catch (Exception e) { }
+        String msg;
+        if ("python".equals(id)) {
+            msg = "Python 需要完整的运行时与标准库，Android 系统不带，本应用也无法安全地自带一份。\n\n推荐方式：在 Termux 里执行\n" + cmd + "\n\n装完后在 Termux 内使用 python3。本应用的检测看不到 Termux 的内部环境。";
+        } else {
+            msg = name + " 需要完整的运行时/工具链，Android 系统不带。\n\n推荐方式：在 Termux 里执行\n" + cmd + "\n\n装完后在 Termux 内使用。本应用只能检测系统可执行文件，看不到 Termux 内部环境。";
+        }
+        new AlertDialog.Builder(this, Ui.dark ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert)
+                .setTitle("补全 " + name)
+                .setMessage(msg)
+                .setPositiveButton(hasTermux ? "打开 Termux 并复制命令" : "获取 Termux", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        copyText(cmd);
+                        boolean has = false;
+                        try { has = getPackageManager().getLaunchIntentForPackage("com.termux") != null; } catch (Exception e) { }
+                        if (has) {
+                            try {
+                                Intent i = getPackageManager().getLaunchIntentForPackage("com.termux");
+                                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                startActivity(i);
+                            } catch (Exception e) { }
+                            Toast.makeText(MainActivity.this, "已复制命令，到 Termux 里粘贴执行", Toast.LENGTH_LONG).show();
+                        } else {
+                            try {
+                                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/termux/termux-app/releases/latest"));
+                                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                startActivity(i);
+                            } catch (Exception e) {
+                                Toast.makeText(MainActivity.this, "无法打开浏览器，请手动搜索 Termux", Toast.LENGTH_LONG).show();
+                            }
+                        }
+                    }
+                })
+                .setNegativeButton("知道了", null).show();
+    }
+
+    private void copyText(String s) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("termux", s));
+        } catch (Exception e) { }
+    }
+
+    // ---- 4. 外观 ----
+    private void renderSettingsAppearance() {
+        LinearLayout.LayoutParams cardLp = cardLp();
+        String mode = app.prefs.getString("theme", "light");
+        if (!"dark".equals(mode) && !"light".equals(mode) && !"system".equals(mode)) mode = "light";
+
+        LinearLayout cTheme = Ui.card(this);
+        cTheme.setLayoutParams(cardLp);
+        cTheme.addView(Ui.h2(this, "主题"));
+        TextView td = Ui.caption(this, "浅色 / 深色 / 跟随系统。切换后整个界面立即生效。");
+        td.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 8));
+        cTheme.addView(td);
+        String[] modes = {"浅色", "深色", "跟随系统"};
+        String[] keys = {"light", "dark", "system"};
+        for (int i = 0; i < modes.length; i++) {
+            final String key = keys[i];
+            final boolean on = mode.equals(key);
+            LinearLayout r = Ui.row(this);
+            r.setPadding(Ui.dp(this, 2), Ui.dp(this, 10), Ui.dp(this, 2), Ui.dp(this, 10));
+            r.addView(Ui.text(this, on ? "●" : "○", 16, on ? Ui.ACCENT : Ui.TEXT3, true));
+            r.addView(Ui.text(this, modes[i], 15, Ui.TEXT, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            if (on) r.addView(Ui.pill(this, "当前", Ui.ACCENT_LIGHT, Ui.ACCENT));
+            r.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                app.prefs.putString("theme", key);
+                applyThemeAndRecreate();
+            } });
+            cTheme.addView(r);
+            if (i < modes.length - 1) cTheme.addView(Ui.divider(this));
+        }
+        content.addView(cTheme);
+
+        LinearLayout cAccent = Ui.card(this);
+        cAccent.setLayoutParams(cardLp);
+        cAccent.addView(Ui.h2(this, "强调色"));
+        TextView ad = Ui.caption(this, "按钮、选中项与图标的高亮颜色。");
+        ad.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 8));
+        cAccent.addView(ad);
+        String[] colors = {"蓝色", "青色", "绿色", "紫色", "橙色", "红色"};
+        String[] colorKeys = {"blue", "teal", "green", "purple", "orange", "red"};
+        String[] hexes = {"#0067C1", "#038387", "#107C10", "#8764B8", "#CA5010", "#C42B1C"};
+        String curAccent = app.prefs.getString("accent", "blue");
+        LinearLayout swRow = Ui.row(this);
+        for (int i = 0; i < colorKeys.length; i++) {
+            final String ck = colorKeys[i];
+            final boolean on = ck.equals(curAccent);
+            View dot = new View(this);
+            dot.setBackground(Ui.round(Color.parseColor(hexes[i]), 16, this));
+            if (on) {
+                dot.setBackground(Ui.roundStroke(Color.parseColor(hexes[i]), Ui.TEXT, 16, this));
+            }
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36));
+            dlp.setMargins(0, 0, Ui.dp(this, 10), 0);
+            dot.setLayoutParams(dlp);
+            final String label = colors[i];
+            dot.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                app.prefs.putString("accent", ck);
+                Toast.makeText(MainActivity.this, "强调色：" + label, Toast.LENGTH_SHORT).show();
+                applyThemeAndRecreate();
+            } });
+            swRow.addView(dot);
+        }
+        cAccent.addView(swRow);
+        content.addView(cAccent);
+
+        LinearLayout cAbout = Ui.card(this);
+        cAbout.setLayoutParams(cardLp);
+        cAbout.addView(Ui.h2(this, "界面说明"));
+        TextView t = Ui.body(this, "• 外观延续 Win11 Fluent 风格：圆角卡片、细描边、Accent 高亮。\n• 长按左侧任意设置选项卡，会震动并放大该图标。");
+        t.setPadding(0, Ui.dp(this, 6), 0, 0);
+        cAbout.addView(t);
+        content.addView(cAbout);
+    }
+
+    private void applyThemeAndRecreate() {
+        try {
+            Ui.applyTheme(Ui.resolveDark(this, app.prefs.getString("theme", "light")), app.prefs.getString("accent", "blue"));
+        } catch (Exception e) { }
+        app.prefs.putInt("restoreTab", tab);
+        app.prefs.putInt("restoreSettingsTab", settingsTab);
+        try {
+            recreate();
+        } catch (Exception e) {
+            Ui.styleWindow(this);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_FOLDER_TREE) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri tree = data.getData();
+        Dbg.log("folder tree picked " + tree);
+        try {
+            getContentResolver().takePersistableUriPermission(tree,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        } catch (Exception e) {
+            Dbg.log("takePersistableUriPermission fail " + e.getMessage());
+        }
+        String name = "";
+        try { name = Saf.displayName(getContentResolver(), tree); } catch (Exception e) { }
+        String path = null;
+        try { path = Saf.pathFromTree(tree); } catch (Exception e) { }
+        boolean writable = false;
+        if (path != null && !path.trim().isEmpty()) {
+            try {
+                File d = new File(path.trim());
+                if (!d.exists()) d.mkdirs();
+                File probe = new File(d, ".tomato_write_test");
+                writable = d.isDirectory() && probe.createNewFile();
+                if (writable) probe.delete();
+            } catch (Exception e) {
+                writable = false;
+            }
+            if (!writable) path = null;
+        }
+        if (path != null && !path.trim().isEmpty()) {
+            // 能换算成普通路径且确实可写：直接当保存路径用，不用镜像
+            app.clearSaf();
+            app.prefs.putString("saveDir", path.trim());
+            Toast.makeText(this, "保存路径已设为 " + path, Toast.LENGTH_LONG).show();
+        } else {
+            app.prefs.putString("safTreeUri", tree.toString());
+            app.prefs.putString("safDirName", name == null || name.isEmpty() ? "所选文件夹" : name);
+            app.prefs.putString("saveDir", "");
+            app.prefs.putBool("safActive", true);
+            Toast.makeText(this, "已选择系统文件夹「" + (name == null || name.isEmpty() ? "所选文件夹" : name) + "」，导出后自动同步", Toast.LENGTH_LONG).show();
+        }
+        rerenderSettings();
     }
 
     private Button primaryButton(String text) {
@@ -668,8 +1637,8 @@ public class MainActivity extends Activity {
         b.setText(text);
         b.setAllCaps(false);
         b.setTextSize(14);
-        b.setTextColor(0xFFFFFFFF);
-        b.setBackgroundResource(R.drawable.btn_primary);
+        b.setTextColor(Ui.ON_ACCENT);
+        b.setBackground(Ui.btnBg(this, true));
         b.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
         b.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 36)));
         b.setMinWidth(0); b.setMinimumWidth(0);
@@ -681,8 +1650,8 @@ public class MainActivity extends Activity {
         b.setText(text);
         b.setAllCaps(false);
         b.setTextSize(13);
-        b.setTextColor(primary ? 0xFFFFFFFF : Ui.TEXT);
-        b.setBackgroundResource(primary ? R.drawable.btn_primary : R.drawable.btn_subtle);
+        b.setTextColor(primary ? Ui.ON_ACCENT : Ui.TEXT);
+        b.setBackground(Ui.btnBg(this, primary));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 32));
         lp.setMargins(Ui.dp(this, 2), 0, Ui.dp(this, 6), 0);
         b.setLayoutParams(lp);
@@ -696,5 +1665,13 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (tab == 0) { content.removeAllViews(); renderLibrary(); }
+        else if (tab == 2) { rerenderSettings(); }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt("tab", tab);
+        outState.putInt("settingsTab", settingsTab);
     }
 }

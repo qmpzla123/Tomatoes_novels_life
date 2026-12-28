@@ -52,6 +52,10 @@ public class BookDetailActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         app = App.get();
+        try {
+            Ui.applyTheme(Ui.resolveDark(this, app.prefs.getString("theme", "light")), app.prefs.getString("accent", "blue"));
+            Formats.setNameMode(app.prefs.getInt("nameMode", 3));
+        } catch (Exception e) { }
         store = app.store;
         bookId = getIntent().getStringExtra(EXTRA_BOOK_ID);
 
@@ -69,6 +73,7 @@ public class BookDetailActivity extends Activity {
 
         fillUi();
         loadCatalog(bookId);
+        Ui.styleWindow(this);
     }
 
     /** 重建整页内容（导出菜单折叠时也走这里，用 removeAllViews 的稳妥模式）。 */
@@ -162,8 +167,8 @@ public class BookDetailActivity extends Activity {
         b.setText(text);
         b.setAllCaps(false);
         b.setTextSize(13);
-        b.setTextColor(primary ? 0xFFFFFFFF : Ui.TEXT);
-        b.setBackgroundResource(primary ? R.drawable.btn_primary : R.drawable.btn_subtle);
+        b.setTextColor(primary ? Ui.ON_ACCENT : Ui.TEXT);
+        b.setBackground(Ui.btnBg(this, primary));
         b.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(this, 40), 1);
         lp.setMargins(Ui.dp(this, 3), 0, Ui.dp(this, 3), 0);
@@ -337,15 +342,21 @@ public class BookDetailActivity extends Activity {
         final int ind = app.prefs.getBool("indentOn", true) ? Math.max(0, app.prefs.getInt("indentChars", 2)) : 0;
         io.execute(new Runnable() { public void run() {
             try {
+                Formats.setNameMode(app.prefs.getInt("nameMode", 3));
                 final File outDir = app.saveDir();
                 int mask = Formats.normalizeMask(app.prefs.getInt("fmtMask", Formats.TXT));
                 StringBuilder names = new StringBuilder();
+                String syncErr = null;
                 for (int i = 0; i < 5; i++) {
                     int bit = Formats.bitOf(i);
                     if ((mask & bit) == 0) continue;
                     File f = Formats.export(bit, store, c, outDir, ind, fromPos);
                     if (names.length() > 0) names.append("、");
                     names.append(f.getName());
+                    if (app.hasSaf()) {
+                        try { app.syncToSaf(f); }
+                        catch (Exception se) { syncErr = se.getMessage(); Dbg.log("auto export saf sync fail " + se.getMessage()); }
+                    }
                 }
                 final int total = c.chapters.size();
                 if (total > 0) {
@@ -358,8 +369,11 @@ public class BookDetailActivity extends Activity {
                 }
                 store.saveRecord(c);
                 Dbg.log("auto export+clean names=" + names + " total=" + total + " mask=" + mask);
+                final String where = app.hasSaf() ? ("系统文件夹「" + app.safDirName() + "」") : outDir.getAbsolutePath();
+                final String ferr = syncErr;
                 ui.post(new Runnable() { public void run() {
-                    Toasting("下载完成，已导出：" + names + "（到「" + c.lastVolume + " · " + c.lastChapter + "」）");
+                    Toasting("下载完成，已导出：" + names + "（到「" + c.lastVolume + " · " + c.lastChapter + "」）"
+                            + "\n位置：" + where + (ferr == null ? "" : "\n同步到系统文件夹失败：" + ferr));
                     render();
                 } });
             } catch (final Exception e) {
@@ -383,10 +397,24 @@ public class BookDetailActivity extends Activity {
         io.execute(new Runnable() {
             public void run() {
                 try {
+                    Formats.setNameMode(app.prefs.getInt("nameMode", 3));
                     final File outDir = app.saveDir();
                     final File f = Formats.export(bit, store, c, outDir, ind, 0);
+                    String where = f.getAbsolutePath();
+                    String syncErr = null;
+                    if (app.hasSaf()) {
+                        try {
+                            app.syncToSaf(f);
+                            where = "系统文件夹「" + app.safDirName() + "」/" + f.getName();
+                        } catch (Exception se) {
+                            syncErr = se.getMessage();
+                            where = f.getAbsolutePath() + "（同步到系统文件夹失败：" + syncErr + "）";
+                            Dbg.log("export saf sync fail " + se.getMessage());
+                        }
+                    }
+                    final String fwhere = where;
                     Dbg.log("export ok " + f.getAbsolutePath());
-                    ui.post(new Runnable() { public void run() { Toasting("已导出：" + f.getAbsolutePath()); } });
+                    ui.post(new Runnable() { public void run() { Toasting("已导出：" + fwhere); } });
                 } catch (final Exception e) {
                     Dbg.log("export fail " + e.getMessage());
                     ui.post(new Runnable() { public void run() { Toasting("导出失败：" + e.getMessage()); } });

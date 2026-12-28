@@ -30,7 +30,7 @@ public final class DocxOut {
     }
 
     public static File exportDocx(BookStore store, Models.Catalog c, File outDir, int indentChars) throws IOException {
-        File out = new File(outDir, BookStore.safeName(c.book.title) + ".docx");
+        File out = new File(outDir, Formats.bookBase(c) + ".docx");
 
         StringBuilder doc = new StringBuilder();
         doc.append(DocxWrap.DOC_HEAD);

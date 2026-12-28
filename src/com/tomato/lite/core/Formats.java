@@ -26,6 +26,32 @@ public final class Formats {
 
     private Formats() {}
 
+    /** 默认书名/文件名模式：0 小说ID+小说名+作者；1 小说ID；2 小说名+作者名；3 小说名（默认，旧行为）。 */
+    public static final String[] NAME_MODES = {"小说ID+小说名+作者", "小说ID", "小说名+作者名", "小说名"};
+    private static volatile int nameMode = 3;
+
+    public static void setNameMode(int mode) { nameMode = Math.max(0, Math.min(3, mode)); }
+    public static int nameMode() { return nameMode; }
+
+    /** 导出文件/文件夹使用的基础文件名（随「默认书名」设置变化）。 */
+    public static String bookBase(Models.Catalog c) {
+        return bookBaseFor(c, nameMode);
+    }
+
+    /** 指定模式下的文件名（不改全局设置；供设置页预览用）。 */
+    public static String bookBaseFor(Models.Catalog c, int mode) {
+        Models.Book b = c == null ? null : c.book;
+        if (b == null) return "book";
+        String id = b.bookId == null ? "" : b.bookId;
+        String t = BookStore.safeName(b.title);
+        String a = BookStore.safeName(b.author == null ? "" : b.author);
+        int m = Math.max(0, Math.min(3, mode));
+        if (m == 1) return BookStore.safeName(id.isEmpty() ? t : id);
+        if (m == 2) return BookStore.safeName(t + (a.isEmpty() ? "" : " " + a));
+        if (m == 0) return BookStore.safeName((id.isEmpty() ? "" : id + " ") + t + (a.isEmpty() ? "" : " " + a));
+        return t;
+    }
+
     public static int bitOf(int idx) { return BITS[idx]; }
 
     /** 单选语义的归一化：掩码里只保留第一个选中的格式；一个都没有时回落为 TXT。 */
@@ -72,7 +98,7 @@ public final class Formats {
 
     /** 散装：每章一个 txt 文件，放 outDir/&lt;书名&gt;/ 下。 */
     public static File exportLoose(BookStore store, Models.Catalog c, File outDir, int ind) throws IOException {
-        File d = new File(outDir, BookStore.safeName(c.book.title));
+        File d = new File(outDir, bookBase(c));
         if (!d.exists()) d.mkdirs();
         String pad = "";
         for (int i = 0; i < Math.max(0, ind); i++) pad = pad + "\u3000";

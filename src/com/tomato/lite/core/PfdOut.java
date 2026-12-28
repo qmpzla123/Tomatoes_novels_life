@@ -134,7 +134,7 @@ public final class PfdOut {
     }
 
     public static File exportPdf(BookStore store, Models.Catalog c, File outDir, int indentChars) throws IOException {
-        File out = new File(outDir, BookStore.safeName(c.book.title) + ".pdf");
+        File out = new File(outDir, Formats.bookBase(c) + ".pdf");
         List<String> pages = buildPages(store, c, indentChars);
         int nPages = pages.size();
 

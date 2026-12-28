@@ -16,20 +16,139 @@ final class Ui {
     private Ui() {}
 
     // ---- Fluent 2 / Win11 light tokens ----
-    static final int BG = Color.parseColor("#F3F3F3");             // mica 窗底
-    static final int LAYER = Color.parseColor("#FAFAFA");           // layer 填充
-    static final int CARD = Color.parseColor("#FFFFFF");
-    static final int STROKE = Color.parseColor("#E5E5E5");
-    static final int STROKE_STRONG = Color.parseColor("#D6D6D6");
-    static final int ACCENT = Color.parseColor("#0067C1");          // win11 accen 蓝
-    static final int ACCENT_DARK = Color.parseColor("#0059A6");
-    static final int ACCENT_LIGHT = Color.parseColor("#E8F2FB");
-    static final int TEXT = Color.parseColor("#1B1B1B");
-    static final int TEXT2 = Color.parseColor("#5F5F5F");
-    static final int TEXT3 = Color.parseColor("#8B8B8B");
-    static final int DANGER = Color.parseColor("#C42B1C");
-    static final int SUCCESS = Color.parseColor("#0F7B0F");
-    static final int DIV = Color.parseColor("#EDEDED");
+    static int BG = Color.parseColor("#F3F3F3");             // mica 窗底
+    static int LAYER = Color.parseColor("#FAFAFA");           // layer 填充
+    static int CARD = Color.parseColor("#FFFFFF");
+    static int STROKE = Color.parseColor("#E5E5E5");
+    static int STROKE_STRONG = Color.parseColor("#D6D6D6");
+    static int ACCENT = Color.parseColor("#0067C1");          // win11 accent 蓝
+    static int ACCENT_DARK = Color.parseColor("#0059A6");
+    static int ACCENT_LIGHT = Color.parseColor("#E8F2FB");
+    static int TEXT = Color.parseColor("#1B1B1B");
+    static int TEXT2 = Color.parseColor("#5F5F5F");
+    static int TEXT3 = Color.parseColor("#8B8B8B");
+    static int DANGER = Color.parseColor("#C42B1C");
+    static int SUCCESS = Color.parseColor("#0F7B0F");
+    static int DIV = Color.parseColor("#EDEDED");
+
+    static boolean dark = false;
+    static String accentKey = "blue";
+    /** 强调色按钮上的文字颜色（深色主题的浅蓝 accent 上要用深色字）。 */
+    static int ON_ACCENT = 0xFFFFFFFF;
+
+    /** 外观主题：浅色（Win11 Light）/ 深色（Win11 Dark）。 */
+    static void applyTheme(boolean isDark) {
+        applyTheme(isDark, accentKey);
+    }
+
+    /** 按设置里的 theme（light / dark / system）算出当前是否使用深色。 */
+    static boolean resolveDark(Context c, String mode) {
+        if ("dark".equals(mode)) return true;
+        if ("light".equals(mode)) return false;
+        try {
+            int ui = c.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+            return ui == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    static void applyTheme(boolean isDark, String accent) {
+        dark = isDark;
+        accentKey = accent == null || accent.isEmpty() ? "blue" : accent;
+        if (isDark) {
+            BG = Color.parseColor("#1C1C1C");
+            LAYER = Color.parseColor("#252525");
+            CARD = Color.parseColor("#2B2B2B");
+            STROKE = Color.parseColor("#3A3A3A");
+            STROKE_STRONG = Color.parseColor("#4A4A4A");
+            TEXT = Color.parseColor("#FFFFFF");
+            TEXT2 = Color.parseColor("#C8C8C8");
+            TEXT3 = Color.parseColor("#9A9A9A");
+            DANGER = Color.parseColor("#FF6B5E");
+            SUCCESS = Color.parseColor("#6CCB6C");
+            DIV = Color.parseColor("#3A3A3A");
+            ON_ACCENT = Color.parseColor("#0A1B26");
+            if ("teal".equals(accentKey)) {
+                ACCENT = Color.parseColor("#3DDAD7"); ACCENT_DARK = Color.parseColor("#66E3E0"); ACCENT_LIGHT = Color.parseColor("#17383A");
+            } else if ("green".equals(accentKey)) {
+                ACCENT = Color.parseColor("#6CCB6C"); ACCENT_DARK = Color.parseColor("#8CD98C"); ACCENT_LIGHT = Color.parseColor("#1B331B");
+            } else if ("purple".equals(accentKey)) {
+                ACCENT = Color.parseColor("#B48DE0"); ACCENT_DARK = Color.parseColor("#C6A6EA"); ACCENT_LIGHT = Color.parseColor("#2E2540");
+            } else if ("orange".equals(accentKey)) {
+                ACCENT = Color.parseColor("#FFA35C"); ACCENT_DARK = Color.parseColor("#FFB77A"); ACCENT_LIGHT = Color.parseColor("#3A2A1C");
+            } else if ("red".equals(accentKey)) {
+                ACCENT = Color.parseColor("#FF6B5E"); ACCENT_DARK = Color.parseColor("#FF8A7F"); ACCENT_LIGHT = Color.parseColor("#3A1E1B");
+            } else {
+                ACCENT = Color.parseColor("#4CC2FF"); ACCENT_DARK = Color.parseColor("#6CCBFF"); ACCENT_LIGHT = Color.parseColor("#1E3346");
+            }
+        } else {
+            BG = Color.parseColor("#F3F3F3");
+            LAYER = Color.parseColor("#FAFAFA");
+            CARD = Color.parseColor("#FFFFFF");
+            STROKE = Color.parseColor("#E5E5E5");
+            STROKE_STRONG = Color.parseColor("#D6D6D6");
+            TEXT = Color.parseColor("#1B1B1B");
+            TEXT2 = Color.parseColor("#5F5F5F");
+            TEXT3 = Color.parseColor("#8B8B8B");
+            DANGER = Color.parseColor("#C42B1C");
+            SUCCESS = Color.parseColor("#0F7B0F");
+            DIV = Color.parseColor("#EDEDED");
+            ON_ACCENT = 0xFFFFFFFF;
+            if ("teal".equals(accentKey)) {
+                ACCENT = Color.parseColor("#038387"); ACCENT_DARK = Color.parseColor("#026B6E"); ACCENT_LIGHT = Color.parseColor("#E0F2F2");
+            } else if ("green".equals(accentKey)) {
+                ACCENT = Color.parseColor("#107C10"); ACCENT_DARK = Color.parseColor("#0C650C"); ACCENT_LIGHT = Color.parseColor("#E4F2E4");
+            } else if ("purple".equals(accentKey)) {
+                ACCENT = Color.parseColor("#8764B8"); ACCENT_DARK = Color.parseColor("#6F50A0"); ACCENT_LIGHT = Color.parseColor("#F0EAF8");
+            } else if ("orange".equals(accentKey)) {
+                ACCENT = Color.parseColor("#CA5010"); ACCENT_DARK = Color.parseColor("#A8420C"); ACCENT_LIGHT = Color.parseColor("#FBEADF");
+            } else if ("red".equals(accentKey)) {
+                ACCENT = Color.parseColor("#C42B1C"); ACCENT_DARK = Color.parseColor("#A32216"); ACCENT_LIGHT = Color.parseColor("#FBE5E3");
+            } else {
+                ACCENT = Color.parseColor("#0067C1"); ACCENT_DARK = Color.parseColor("#0059A6"); ACCENT_LIGHT = Color.parseColor("#E8F2FB");
+            }
+        }
+    }
+
+    /** 主/次按钮背景（跟着主题走，替代静态 drawable，深色下不会白底黑字）。 */
+    static GradientDrawable btnBg(Context c, boolean primary) {
+        if (primary) return round(ACCENT, 4, c);
+        return roundStroke(dark ? Color.parseColor("#2D2D2D") : Color.parseColor("#FFFFFF"),
+                dark ? Color.parseColor("#4A4A4A") : Color.parseColor("#D1D1D1"), 4, c);
+    }
+
+    static GradientDrawable inputBg(Context c) {
+        return roundStroke(dark ? Color.parseColor("#1F1F1F") : Color.parseColor("#FFFFFF"),
+                dark ? Color.parseColor("#4A4A4A") : Color.parseColor("#D1D1D1"), 4, c);
+    }
+
+    /** Fluent 风格开关（不带文字，随主题着色）。 */
+    static android.widget.Switch switchWidget(Context c, boolean checked,
+            android.widget.CompoundButton.OnCheckedChangeListener l) {
+        android.widget.Switch s = new android.widget.Switch(c);
+        s.setChecked(checked);
+        try {
+            int[][] states = new int[][]{{android.R.attr.state_checked}, new int[]{}};
+            s.setThumbTintList(new android.content.res.ColorStateList(states, new int[]{ACCENT, TEXT3}));
+            s.setTrackTintList(new android.content.res.ColorStateList(states, new int[]{ACCENT_LIGHT, STROKE_STRONG}));
+        } catch (Throwable t) { }
+        if (l != null) s.setOnCheckedChangeListener(l);
+        return s;
+    }
+
+    /** 状态栏 / 导航栏跟随主题。 */
+    static void styleWindow(android.app.Activity a) {
+        try {
+            a.getWindow().setStatusBarColor(BG);
+            a.getWindow().setNavigationBarColor(BG);
+            View decor = a.getWindow().getDecorView();
+            int flags = decor.getSystemUiVisibility();
+            if (dark) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            else flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            decor.setSystemUiVisibility(flags);
+        } catch (Exception e) { }
+    }
 
     static int dp(Context c, float v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, c.getResources().getDisplayMetrics()));

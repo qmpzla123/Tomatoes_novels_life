@@ -15,7 +15,7 @@ public final class Exporter {
     private Exporter() {}
 
     public static File exportTxt(BookStore store, Models.Catalog c, File outDir, int indentChars) throws IOException {
-        File out = new File(outDir, BookStore.safeName(c.book.title) + ".txt");
+        File out = new File(outDir, Formats.bookBase(c) + ".txt");
         StringBuilder sb = new StringBuilder();
         sb.append(c.book.title).append('\n');
         if (!c.book.author.isEmpty()) sb.append("作者：").append(c.book.author).append('\n');
@@ -54,7 +54,7 @@ public final class Exporter {
 
     /** 更新时用：把 fromPos 起的新章节追到已有 TXT 文件末尾（没有该文件就整本导出）。 */
     public static File appendTxt(BookStore store, Models.Catalog c, File outDir, int indentChars, int fromPos) throws IOException {
-        File out = new File(outDir, BookStore.safeName(c.book.title) + ".txt");
+        File out = new File(outDir, Formats.bookBase(c) + ".txt");
         if (!out.exists()) return exportTxt(store, c, outDir, indentChars);
         String old = BookStore.readText(out);
         StringBuilder sb = new StringBuilder(old);
@@ -95,7 +95,7 @@ public final class Exporter {
     }
 
     public static File exportEpub(BookStore store, Models.Catalog c, File outDir, int indentChars) throws IOException {
-        File out = new File(outDir, BookStore.safeName(c.book.title) + ".epub");
+        File out = new File(outDir, Formats.bookBase(c) + ".epub");
         ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(out));
         // mimetype must be first and stored
         ZipEntry mt = new ZipEntry("mimetype");

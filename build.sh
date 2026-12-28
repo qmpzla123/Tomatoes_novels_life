@@ -7,7 +7,7 @@ D8_JAR=/tmp/r8.jar
 rm -rf build/classes build/gen build/dex build/compiled.zip build/base.apk build/app-unsigned.apk build/app-aligned.apk build/final
 mkdir -p build/classes build/gen build/dex
 aapt2 compile --dir res -o build/compiled.zip
-aapt2 link -o build/base.apk --manifest AndroidManifest.xml -I "$ANDROID_JAR" --java build/gen -R build/compiled.zip --auto-add-overlay
+aapt2 link -o build/base.apk --manifest AndroidManifest.xml -I "$ANDROID_JAR" -A assets --java build/gen -R build/compiled.zip --auto-add-overlay
 javac -source 8 -target 8 -Xlint:-options -cp "$ANDROID_JAR" -d build/classes $(find src build/gen -name '*.java')
 java -cp "$D8_JAR" com.android.tools.r8.D8 --release --min-api 21 --lib "$ANDROID_JAR" --output build/dex $(find build/classes -name '*.class')
 cp build/base.apk build/app-unsigned.apk
