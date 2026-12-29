@@ -33,11 +33,11 @@ public final class DownloadEngine {
     }
 
     private volatile boolean cancel = false;
-    private final FqClient client;
+    private final BookApi client;
     private final BookStore store;
     private final Listener listener;
 
-    public DownloadEngine(FqClient client, BookStore store, Listener listener) {
+    public DownloadEngine(BookApi client, BookStore store, Listener listener) {
         this.client = client;
         this.store = store;
         this.listener = listener;
@@ -73,6 +73,8 @@ public final class DownloadEngine {
         final AtomicInteger done = new AtomicInteger();
         final AtomicInteger failed = new AtomicInteger();
         final AtomicBoolean cancelled = new AtomicBoolean();
+        final AtomicBoolean cancelAll = new AtomicBoolean();
+        final AtomicBoolean failFast = new AtomicBoolean();
         if (!todo.isEmpty()) {
             ExecutorService pool = Executors.newFixedThreadPool(threads);
             Dbg.log("pool created");
@@ -84,15 +86,16 @@ public final class DownloadEngine {
                         Dbg.log("worker " + tt + " start");
                         try {
                             while (true) {
-                                if (cancel) { cancelled.set(true); break; }
+                                if (cancel || cancelAll.get()) { cancelled.set(cancel); break; }
                                 int i = cursor.getAndIncrement();
                                 if (i >= todo.size()) break;
                                 Models.Chapter ch = todo.get(i);
                                 boolean ok = false;
+                                boolean imageOnly = false;
                                 String lastErr = "";
                                 int emptyHits = 0;
                                 for (int attempt = 0; attempt <= retries && !ok; attempt++) {
-                                    if (cancel) { cancelled.set(true); break; }
+                                    if (cancel || cancelAll.get()) { cancelled.set(cancel); break; }
                                     try {
                                         FqClient.ChapterResult r = client.chapter(bookId, ch.itemId);
                                         if (r.text == null || r.text.isEmpty()) throw new IllegalStateException("空正文");
@@ -100,6 +103,18 @@ public final class DownloadEngine {
                                         ok = true;
                                     } catch (Exception e) {
                                         lastErr = e.getMessage() == null ? e.toString() : e.getMessage();
+                                        if (lastErr.contains("插图") || lastErr.contains("图片内容")) {
+                                            // 插图页/纯图片章节：没有可保存的文本，不计失败
+                                            imageOnly = true;
+                                            break;
+                                        }
+                                        if (lastErr.contains("需要登录") || lastErr.contains("登录已失效")) {
+                                            // 登录问题对所有章节都存在：直接停下，避免整本逐章失败
+                                            failFast.set(true);
+                                            cancelAll.set(true);
+                                            listener.onLog("需要登录菠萝包账号：已停止下载", true);
+                                            break;
+                                        }
                                         if (lastErr.contains("空响应") || lastErr.contains("风控")) {
                                             emptyHits++;
                                             client.slowDown();
@@ -107,11 +122,12 @@ public final class DownloadEngine {
                                         if (attempt < retries) sleep(Math.min(4000, 400 * (attempt + 1)));
                                     }
                                 }
-                                if (ok) {
-                                    if (emptyHits == 0) client.speedUp();
+                                if (ok || imageOnly) {
+                                    if (ok && emptyHits == 0) client.speedUp();
                                     int d = done.incrementAndGet();
                                     if (d == 1 || d % 25 == 0) Dbg.log("progress " + (d + prog.skipped) + "/" + prog.total);
-                                    listener.onLog("[" + (d + prog.skipped) + "/" + prog.total + "] " + ch.title, false);
+                                    listener.onLog("[" + (d + prog.skipped) + "/" + prog.total + "] " + ch.title
+                                            + (imageOnly ? "（插图页，跳过）" : ""), false);
                                 } else if (!cancel) {
                                     failed.incrementAndGet();
                                     Dbg.log("chapter fail [" + ch.index + "] " + ch.title + " : " + lastErr);

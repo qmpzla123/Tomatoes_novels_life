@@ -35,6 +35,7 @@ import android.widget.Toast;
 import android.text.Editable;
 import android.text.TextWatcher;
 
+import com.tomato.lite.core.BookApi;
 import com.tomato.lite.core.BookStore;
 import com.tomato.lite.core.Dbg;
 import com.tomato.lite.core.DownloadEngine;
@@ -42,6 +43,7 @@ import com.tomato.lite.core.Exporter;
 import com.tomato.lite.core.Formats;
 import com.tomato.lite.core.FqClient;
 import com.tomato.lite.core.Models;
+import com.tomato.lite.core.SfClient;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -336,7 +338,7 @@ public class MainActivity extends Activity {
             TextView name = Ui.h2(this, c.book.title);
             name.setSingleLine(true);
             left.addView(name);
-            TextView meta = Ui.caption(this, c.book.author + " · " + c.book.categoryLine() + " · " + stat);
+            TextView meta = Ui.caption(this, (SfClient.isSfBookId(c.book.bookId) ? "菠萝包 · " : "") + c.book.author + " · " + c.book.categoryLine() + " · " + stat);
             left.addView(meta);
             top.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             TextView update = Ui.text(this, "更新", 13, Ui.ACCENT, true);
@@ -364,12 +366,16 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "正在更新中，请稍候…", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (SfClient.isSfBookId(local.book.bookId) && !app.sfOn()) {
+            Toast.makeText(this, "菠萝包书源已关闭，请到设置 → 推荐第三方 API 打开后再更新", Toast.LENGTH_LONG).show();
+            return;
+        }
         updating = true;
         if (updateStatus != null) updateStatus.setText("正在检查《" + local.book.title + "》的更新…");
         io.execute(new Runnable() {
             public void run() {
                 try {
-                    final FqClient client = app.newClient();
+                    final BookApi client = app.clientForBook(local.book.bookId);
                     final Models.Catalog remote = client.catalog(local.book.bookId);
                     final Models.Catalog merged = BookStore.mergeForUpdate(local, remote);
                     final int markPos = BookStore.markPosition(merged);
@@ -377,8 +383,10 @@ public class MainActivity extends Activity {
                     final int added = markPos < 0 ? total : Math.max(0, total - (markPos + 1));
                     final Models.Catalog todo = new Models.Catalog();
                     todo.book = merged.book;
+                    final boolean sfUpd = SfClient.isSfBookId(merged.book.bookId);
                     for (int k = 0; k < total; k++) {
                         if (markPos >= 0 && k <= markPos) continue;
+                        if (sfUpd && merged.chapters.get(k).vip) continue;
                         todo.chapters.add(merged.chapters.get(k));
                     }
                     DownloadEngine.Options opt = new DownloadEngine.Options();
@@ -389,7 +397,8 @@ public class MainActivity extends Activity {
                         public void onLog(String message, boolean error) { }
                     });
                     final DownloadEngine.Progress p = todo.chapters.isEmpty() ? null : eng.download(todo, opt);
-                    final boolean needyFail = p != null && p.failed > 0;
+                    final boolean needyFail = p != null && (p.failed > 0 || p.cancelled);
+                    final int todoCount = todo.chapters.size();
                     String exported = "";
                     if (!todo.chapters.isEmpty() && !needyFail) {
                         Formats.setNameMode(app.prefs.getInt("nameMode", 3));
@@ -410,12 +419,13 @@ public class MainActivity extends Activity {
                             }
                         }
                         exported = nb.toString() + syncErr;
-                        if (total > 0) {
-                            Models.Chapter last = merged.chapters.get(total - 1);
+                        int lastPos = app.store.lastDownloadedPos(merged);
+                        if (lastPos >= 0) {
+                            Models.Chapter last = merged.chapters.get(lastPos);
                             merged.lastVolume = last.volumeName;
                             merged.lastChapter = last.title;
                             merged.lastItemId = last.itemId;
-                            merged.downLoaded = total;
+                            merged.downLoaded = app.store.downloadedCount(merged);
                             merged.markedAt = System.currentTimeMillis();
                         }
                         app.store.saveRecord(merged);
@@ -427,10 +437,12 @@ public class MainActivity extends Activity {
                             String msg;
                             if (added <= 0) {
                                 msg = "《" + local.book.title + "》已是最新（没有新增章节）";
+                            } else if (todoCount == 0) {
+                                msg = "《" + local.book.title + "》新增 " + added + " 章，均为 VIP/需订阅章节，已跳过";
                             } else if (needyFail) {
-                                msg = "《" + local.book.title + "》有 " + p.failed + " 章没下成（重试 5 次后仍失败），稍后可再点更新";
+                                msg = "《" + local.book.title + "》更新中断：新增 " + added + " 章中含有未能读取的章节（失败/需登录/被取消），稍后可再点更新";
                             } else {
-                                msg = "《" + local.book.title + "》更新：新增 " + added + " 章，已导出：" + exp;
+                                msg = "《" + local.book.title + "》更新：新增 " + added + " 章（本次读取 " + todoCount + " 章），已导出：" + exp;
                             }
                             content.removeAllViews();
                             renderLibrary();
@@ -485,20 +497,31 @@ public class MainActivity extends Activity {
 
     private void renderSearch() {
         final boolean thirdOn = app.prefs.getBool("thirdApiOn", false);
+        final boolean sfOn = app.sfOn();
         final boolean officialOn = app.prefs.getBool("officialApiOn", true);
         final List<String[]> ps = app.providers();
         final List<String> pnames = new ArrayList<String>();
         final List<Integer> pidx = new ArrayList<Integer>();
-        for (int i = 0; i < ps.size(); i++) {
-            if (ps.get(i)[1] != null && !ps.get(i)[1].trim().isEmpty()) {
-                pnames.add(ps.get(i)[0]);
-                pidx.add(i);
+        if (thirdOn) {
+            for (int i = 0; i < ps.size(); i++) {
+                if (ps.get(i)[1] != null && !ps.get(i)[1].trim().isEmpty()) {
+                    pnames.add(ps.get(i)[0]);
+                    pidx.add(i);
+                }
             }
         }
-        final boolean thirdUsable = thirdOn && !pnames.isEmpty();
+        if (sfOn) {
+            pnames.add("推荐：菠萝包轻小说");
+            pidx.add(App.SF_PROVIDER);
+        }
+        final boolean thirdUsable = !pnames.isEmpty();
         final boolean[] useThird = {thirdUsable && app.useThirdNow()};
         if (!officialOn && thirdUsable) useThird[0] = true;
-        final int[] providerSel = {Math.max(0, app.prefs.getInt("apiProvider", 0))};
+        final int[] providerSel = {app.prefs.getInt("apiProvider", 0)};
+        if (providerSel[0] == App.SF_PROVIDER && !sfOn) providerSel[0] = 0;
+        boolean selOk = false;
+        for (int k = 0; k < pidx.size(); k++) if (pidx.get(k) == providerSel[0]) { selOk = true; break; }
+        if (!selOk) providerSel[0] = pidx.isEmpty() ? 0 : pidx.get(0);
 
         // 搜索来源：官方 API / 第三方 API（可同时启用，这里只是本次搜索选择走哪边）
         LinearLayout srcCard = Ui.card(this);
@@ -506,7 +529,7 @@ public class MainActivity extends Activity {
         clp.setMargins(0, 0, 0, Ui.dp(this, 8));
         srcCard.setLayoutParams(clp);
         srcCard.addView(Ui.h2(this, "搜索来源"));
-        TextView srcHint = Ui.caption(this, "切换搜索使用的 API 来源；下载与更新默认走番茄官方 API（官方关闭且第三方可用时才走第三方）。");
+        TextView srcHint = Ui.caption(this, "切换搜索使用的 API 来源；下载与更新按书自动选择来源（番茄书走番茄官方/番茄兼容第三方，菠萝包书走菠萝包）。");
         srcHint.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
         srcCard.addView(srcHint);
         LinearLayout srcRow = Ui.row(this);
@@ -538,7 +561,7 @@ public class MainActivity extends Activity {
         if (!pnames.isEmpty()) {
             pRow.addView(sp, new LinearLayout.LayoutParams(0, Ui.dp(this, 42), 1));
         } else {
-            pRow.addView(Ui.caption(this, thirdOn ? "还没有可用的第三方 API（请到设置里添加地址）" : "第三方 API 未启用（可在设置里打开）"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            pRow.addView(Ui.caption(this, "还没有可用的第三方 API：可在设置里启用「推荐第三方 API（菠萝包）」或添加其他第三方"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         }
         srcCard.addView(pRow);
         final TextView srcNow = Ui.caption(this, "");
@@ -575,7 +598,7 @@ public class MainActivity extends Activity {
         } });
         bThird.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             if (!thirdUsable) {
-                Toast.makeText(MainActivity.this, "第三方 API 未启用或没有可用地址，请到设置里配置", Toast.LENGTH_LONG).show();
+                Toast.makeText(MainActivity.this, "还没有可用的第三方 API，请到设置里启用推荐第三方或添加地址", Toast.LENGTH_LONG).show();
                 return;
             }
             useThird[0] = true;
@@ -608,13 +631,13 @@ public class MainActivity extends Activity {
 
         LinearLayout direct = Ui.row(this);
         direct.setPadding(0, Ui.dp(this, 8), 0, 0);
-        TextView hint = Ui.caption(this, "也可以直接按书号下载：");
+        TextView hint = Ui.caption(this, "也可以直接按书号下载（番茄书号，或 sf_数字 表示菠萝包）：");
         direct.addView(hint);
         final EditText bid = new EditText(this);
-        bid.setHint("book_id");
+        bid.setHint("book_id / sf_12345");
         bid.setTextSize(13);
         bid.setSingleLine(true);
-        bid.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        bid.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
         bid.setTextColor(Ui.TEXT);
         bid.setHintTextColor(Ui.TEXT3);
         bid.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
@@ -660,8 +683,9 @@ public class MainActivity extends Activity {
                 io.execute(new Runnable() {
                     public void run() {
                         try {
-                            FqClient client = useThirdNow ? app.newClientFor(true, pidxNow) : app.newClientFor(false, 0);
+                            BookApi client = useThirdNow ? app.newClientFor(true, pidxNow) : app.newClientFor(false, 0);
                             final Models.SearchResult sr = client.search(q, 0, 20);
+                            for (Models.Book sb : sr.books) if (sb.source == null || sb.source.isEmpty()) sb.source = "fanqie";
                             ui.post(new Runnable() { public void run() {
                                 busy = false; go.setEnabled(true);
                                 results.removeAllViews();
@@ -688,7 +712,8 @@ public class MainActivity extends Activity {
         lp.setMargins(0, 0, 0, Ui.dp(this, 8));
         card.setLayoutParams(lp);
         card.addView(Ui.h2(this, b.title));
-        String meta = b.author + " · " + b.categoryLine() + (b.wordCount > 0 ? " · " + Ui.human(b.wordCount) + "字" : "") + (b.finished ? " · 完结" : "");
+        boolean sfB = (b.source != null && b.source.equals("sfacg")) || SfClient.isSfBookId(b.bookId);
+        String meta = (sfB ? "菠萝包 · " : "") + b.author + " · " + b.categoryLine() + (b.wordCount > 0 ? " · " + Ui.human(b.wordCount) + "字" : "") + (b.finished ? " · 完结" : "");
         card.addView(Ui.caption(this, meta));
         if (b.abstractText != null && !b.abstractText.isEmpty()) {
             TextView a = Ui.caption(this, b.abstractText.length() > 90 ? b.abstractText.substring(0, 90) + "…" : b.abstractText);
@@ -1071,7 +1096,7 @@ public class MainActivity extends Activity {
                     b.setChecked(true);
                     offGuard[0] = false;
                     dialog().setTitle("官方 API 不能关闭")
-                            .setMessage("还没有可用的第三方 API（需打开第三方开关并至少填一个地址）。\n关闭官方 API 后将无法搜索和下载，所以这次保持不变。")
+                            .setMessage("还没有可用的番茄兼容第三方 API（需打开第三方开关并至少填一个地址；「推荐第三方 API」菠萝包与番茄接口不兼容，不能替代）。\n关闭官方 API 后将无法搜索和下载番茄书，所以这次保持不变。")
                             .setPositiveButton("知道了", null).show();
                     return;
                 }
@@ -1100,8 +1125,8 @@ public class MainActivity extends Activity {
                     thirdGuard[0] = true;
                     b.setChecked(true);
                     thirdGuard[0] = false;
-                    dialog().setTitle("不能同时关闭")
-                            .setMessage("官方 API 已关闭。至少保留一个可用的 API，否则无法搜索和下载。")
+                    dialog().setTitle("不能关闭第三方 API")
+                            .setMessage("官方 API 已关闭，番茄书需要至少一个可用的第三方 API。请先重新打开官方 API。")
                             .setPositiveButton("知道了", null).show();
                     return;
                 }
@@ -1133,6 +1158,9 @@ public class MainActivity extends Activity {
         thirdRow.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { swThird.performClick(); } });
         cSwi.addView(thirdRow);
         content.addView(cSwi);
+
+        // 推荐第三方 API（菠萝包轻小说 / SFACG）
+        content.addView(buildSfRecommendedCard(cardLp));
 
         // 第三方 API 列表
         LinearLayout cList = Ui.card(this);
@@ -1216,10 +1244,223 @@ public class MainActivity extends Activity {
         LinearLayout cNote = Ui.card(this);
         cNote.setLayoutParams(cardLp);
         cNote.addView(Ui.h2(this, "说明"));
-        TextView t = Ui.body(this, "• 下载与更新默认始终走番茄官方 API；关闭官方 API 需要先有可用的第三方 API。\n• 搜索页可切换本次搜索用「官方 / 第三方」并选择具体某个第三方 API。\n• 配置损坏或第三方地址为空时会自动回退番茄官方 API，不会导致下不了书。");
+        TextView t = Ui.body(this, "• 下载与更新默认始终走番茄官方 API；关闭官方 API 需要先有可用的第三方 API。\n• 搜索页可切换本次搜索用「官方 / 第三方」并选择具体某个第三方 API。\n• 菠萝包（推荐第三方）的书按书号前缀自动走菠萝包，其他书仍走番茄路径，互不干扰。\n• 配置损坏或第三方地址为空时会自动回退番茄官方 API，不会导致下不了书。");
         t.setPadding(0, Ui.dp(this, 6), 0, 0);
         cNote.addView(t);
         content.addView(cNote);
+    }
+
+    /** 「推荐第三方 API」区域：菠萝包轻小说（SFACG）开关、登录状态与登录入口。 */
+    private LinearLayout buildSfRecommendedCard(LinearLayout.LayoutParams cardLp) {
+        final boolean sfOn = app.sfOn();
+        final boolean logged = app.sfLoggedIn();
+        LinearLayout card = Ui.card(this);
+        card.setLayoutParams(cardLp);
+        LinearLayout head = Ui.row(this);
+        LinearLayout hcol = Ui.col(this);
+        hcol.addView(Ui.h2(this, "推荐第三方 API"));
+        hcol.addView(Ui.caption(this, "社区开源项目逆向所得的公开 App 接口，已适配进本应用；与上面的番茄兼容第三方相互独立。"));
+        head.addView(hcol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        head.addView(Ui.pill(this, sfOn ? "已启用" : "未启用",
+                sfOn ? Ui.ACCENT_LIGHT : Ui.LAYER, sfOn ? Ui.ACCENT : Ui.TEXT2));
+        card.addView(head);
+
+        LinearLayout sfRow = Ui.row(this);
+        sfRow.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 8));
+        LinearLayout sfcol = Ui.col(this);
+        sfcol.addView(Ui.text(this, "菠萝包轻小说（SFACG）", 15, Ui.TEXT, true));
+        sfcol.addView(Ui.caption(this, "免费章节可直接读；VIP/需订阅章节需要已购买该章的菠萝包账号，未购买的会自动跳过。"));
+        sfRow.addView(sfcol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        final Switch swSf = Ui.switchWidget(this, sfOn, null);
+        final boolean[] sfGuard = {false};
+        swSf.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton b, final boolean v) {
+                if (sfGuard[0]) return;
+                if (v) {
+                    dialog().setTitle("启用推荐第三方 API？")
+                            .setMessage("菠萝包轻小说是非官方的第三方书源（由开源项目逆向的 App 接口适配而来）。\n"
+                                    + "• 仅用于读取你有权限访问的公开/已订阅章节，不提供付费章节解锁；未订阅章节会返回 403。\n"
+                                    + "• 免费章节可直接读取；VIP 章节需要登录已购买的账号（不会绕过付费）。\n"
+                                    + "• 使用第三方接口可能触发账号风控，是否使用由你自行判断。\n"
+                                    + "• 番茄官方 API 不受影响。")
+                            .setPositiveButton("启用", new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d, int w) {
+                                    app.prefs.putBool("sfOn", true);
+                                    Dbg.log("sfOn=true");
+                                    rerenderSettings();
+                                }
+                            })
+                            .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d, int w) {
+                                    sfGuard[0] = true;
+                                    swSf.setChecked(false);
+                                    sfGuard[0] = false;
+                                }
+                            }).show();
+                } else {
+                    app.prefs.putBool("sfOn", false);
+                    if (app.prefs.getInt("apiProvider", 0) == App.SF_PROVIDER) app.prefs.putInt("apiProvider", 0);
+                    Dbg.log("sfOn=false");
+                    rerenderSettings();
+                }
+            }
+        });
+        sfRow.addView(swSf);
+        sfRow.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { swSf.performClick(); } });
+        card.addView(sfRow);
+        card.addView(Ui.divider(this));
+
+        LinearLayout statusRow = Ui.row(this);
+        statusRow.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
+        statusRow.addView(Ui.caption(this, "登录状态："));
+        statusRow.addView(Ui.pill(this, logged ? "已保存 Cookie" : "未登录",
+                logged ? Ui.ACCENT_LIGHT : Ui.LAYER, logged ? Ui.SUCCESS : Ui.TEXT2));
+        if (logged) {
+            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cLp.setMargins(Ui.dp(this, 8), 0, 0, 0);
+            card.addView(statusRow);
+            TextView clear = Ui.text(this, "退出登录", 13, Ui.DANGER, true);
+            clear.setPadding(Ui.dp(this, 8), Ui.dp(this, 4), 0, Ui.dp(this, 4));
+            clear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                dialog().setTitle("退出菠萝包登录")
+                        .setMessage("清除本机保存的菠萝包 Cookie？清掉后正文需要重新登录才能读取。")
+                        .setPositiveButton("清除", new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d, int w) {
+                                app.prefs.putString("sfCookie", "");
+                                rerenderSettings();
+                            }
+                        }).setNegativeButton("取消", null).show();
+            } });
+            statusRow.addView(clear);
+        } else {
+            card.addView(statusRow);
+        }
+
+        LinearLayout btnRow = Ui.row(this);
+        btnRow.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 2));
+        Button loginBtn = smallButton("登录菠萝包账号", true);
+        loginBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { sfLoginDialog(); } });
+        Button cookieBtn = smallButton("粘贴 Cookie", false);
+        cookieBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { sfCookieDialog(); } });
+        btnRow.addView(loginBtn);
+        btnRow.addView(cookieBtn);
+        card.addView(btnRow);
+
+        TextView tips = Ui.caption(this, "登录只用于读取你已购买的 VIP 章节；免费章节无需登录。Cookie 仅保存在本机，不会上传到任何服务器。");
+        tips.setPadding(0, Ui.dp(this, 6), 0, 0);
+        card.addView(tips);
+        return card;
+    }
+
+    /** 菠萝包账号密码登录（在后台线程请求，成功后保存 Cookie）。 */
+    private void sfLoginDialog() {
+        LinearLayout box = Ui.col(this);
+        box.setPadding(Ui.dp(this, 20), Ui.dp(this, 6), Ui.dp(this, 20), 0);
+        final EditText userInput = inputField("菠萝包账号 / 手机号");
+        box.addView(userInput, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44)));
+        final EditText passInput = inputField("密码");
+        passInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
+        plp.setMargins(0, Ui.dp(this, 8), 0, 0);
+        box.addView(passInput, plp);
+        final AlertDialog.Builder b = dialog();
+        b.setTitle("登录菠萝包账号");
+        b.setMessage("仅用于获取正文读取所需的会话 Cookie，只保存在本机。");
+        b.setView(box);
+        b.setPositiveButton("登录", null);
+        b.setNegativeButton("取消", null);
+        final AlertDialog dlg = b.create();
+        dlg.setOnShowListener(new DialogInterface.OnShowListener() {
+            public void onShow(DialogInterface d) {
+                ((AlertDialog) d).getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        final String u = userInput.getText().toString().trim();
+                        final String pw = passInput.getText().toString();
+                        if (u.isEmpty() || pw.isEmpty()) {
+                            Toast.makeText(MainActivity.this, "账号和密码都要填", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        dlg.dismiss();
+                        toast("正在登录菠萝包…");
+                        io.execute(new Runnable() {
+                            public void run() {
+                                try {
+                                    final String ck = SfClient.login(SfClient.DEFAULT_BASE, app.sfDeviceId(), u, pw);
+                                    app.prefs.putString("sfCookie", ck);
+                                    Dbg.log("sfCookie saved len=" + ck.length());
+                                    ui.post(new Runnable() { public void run() {
+                                        Toast.makeText(MainActivity.this, "菠萝包登录成功", Toast.LENGTH_LONG).show();
+                                        rerenderSettings();
+                                    } });
+                                } catch (final Exception e) {
+                                    Dbg.log("sf login fail " + e.getMessage());
+                                    ui.post(new Runnable() { public void run() {
+                                        dialog().setTitle("登录失败").setMessage(String.valueOf(e.getMessage()))
+                                                .setPositiveButton("知道了", null).show();
+                                    } });
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        });
+        dlg.show();
+    }
+
+    /** 手动粘贴从浏览器 / 官方 App 抓到的 Cookie（需含 session_APP）。 */
+    private void sfCookieDialog() {
+        LinearLayout box = Ui.col(this);
+        box.setPadding(Ui.dp(this, 20), Ui.dp(this, 6), Ui.dp(this, 20), 0);
+        final EditText ckInput = inputField(".SFCommunity=…; session_APP=…");
+        ckInput.setSingleLine(false);
+        ckInput.setMinLines(3);
+        ckInput.setGravity(Gravity.TOP);
+        box.addView(ckInput, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 96)));
+        final AlertDialog.Builder b = dialog();
+        b.setTitle("粘贴菠萝包 Cookie");
+        b.setMessage("需要包含 session_APP（一般也包含 .SFCommunity），只保存在本机。");
+        b.setView(box);
+        b.setPositiveButton("保存", null);
+        b.setNegativeButton("取消", null);
+        final AlertDialog dlg = b.create();
+        dlg.setOnShowListener(new DialogInterface.OnShowListener() {
+            public void onShow(DialogInterface d) {
+                ((AlertDialog) d).getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        String ck = ckInput.getText().toString().trim().replace("\n", "").replace("\r", "");
+                        if (ck.isEmpty()) {
+                            Toast.makeText(MainActivity.this, "Cookie 不能为空", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        if (!ck.contains("session_APP")) {
+                            toast("提示：这段 Cookie 里没有 session_APP，正文接口可能仍会提示未登录");
+                        }
+                        app.prefs.putString("sfCookie", ck);
+                        Dbg.log("sfCookie pasted len=" + ck.length());
+                        dlg.dismiss();
+                        rerenderSettings();
+                    }
+                });
+            }
+        });
+        dlg.show();
+    }
+
+    private EditText inputField(String hint) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setSingleLine(true);
+        et.setTextSize(14);
+        et.setTextColor(Ui.TEXT);
+        et.setHintTextColor(Ui.TEXT3);
+        et.setBackground(Ui.inputBg(this));
+        et.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
+        return et;
+    }
+
+    private void toast(String s) {
+        Toast.makeText(MainActivity.this, s, Toast.LENGTH_SHORT).show();
     }
 
     /** 添加（idx=-1）或编辑一条第三方 API。 */

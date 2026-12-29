@@ -114,6 +114,7 @@ public final class BookStore {
         m.put("score", b.score);
         m.put("finished", b.finished);
         m.put("lastChapterTitle", b.lastChapterTitle);
+        m.put("source", b.source);
         m.put("volumes", c.volumes);
         List<Object> chs = new ArrayList<>();
         for (Models.Chapter ch : c.chapters) {
@@ -125,6 +126,7 @@ public final class BookStore {
             cm.put("wordNumber", ch.wordNumber);
             cm.put("contentMd5", ch.contentMd5);
             cm.put("version", ch.version);
+            cm.put("vip", ch.vip);
             chs.add(cm);
         }
         m.put("chapters", chs);
@@ -162,6 +164,7 @@ public final class BookStore {
             b.score = J.num(m.get("score"));
             b.finished = J.bool(m.get("finished"));
             b.lastChapterTitle = J.str(m.get("lastChapterTitle"));
+            b.source = J.str(m.get("source"));
             c.book = b;
             for (Object v : J.arr(m.get("volumes"))) c.volumes.add(J.str(v));
             for (Object v : J.arr(m.get("chapters"))) {
@@ -174,6 +177,7 @@ public final class BookStore {
                 ch.wordNumber = J.num(cm.get("wordNumber"));
                 ch.contentMd5 = J.str(cm.get("contentMd5"));
                 ch.version = J.str(cm.get("version"));
+                ch.vip = J.bool(cm.get("vip"));
                 c.chapters.add(ch);
             }
             return c;
@@ -203,6 +207,7 @@ public final class BookStore {
         sb.append("已下载到卷：").append(c.lastVolume == null ? "" : c.lastVolume).append('\n');
         sb.append("已下载到章：").append(c.lastChapter == null ? "" : c.lastChapter).append('\n');
         sb.append("章节ID：").append(c.lastItemId == null ? "" : c.lastItemId).append('\n');
+        sb.append("来源：").append(b.source == null ? "" : b.source).append('\n');
         sb.append("最后下载：").append(c.markedAt).append('\n');
         writeText(recordFile(c), sb.toString());
         // library 里这本书只留这份明文记录：删掉书目录（分章与 book.json）
@@ -230,6 +235,7 @@ public final class BookStore {
                 else if (k.equals("已下载到卷")) c.lastVolume = v;
                 else if (k.equals("已下载到章")) c.lastChapter = v;
                 else if (k.equals("章节ID")) c.lastItemId = v;
+                else if (k.equals("来源")) b.source = v;
                 else if (k.equals("最后下载")) c.markedAt = J.num(v);
             }
             if (b.bookId.isEmpty()) return null;
@@ -237,6 +243,16 @@ public final class BookStore {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** 目录里最后一个「已有分章文件」的位置（按文件实际存在算，找不到返回 -1）。 */
+    public int lastDownloadedPos(Models.Catalog c) {
+        if (c == null) return -1;
+        for (int i = c.chapters.size() - 1; i >= 0; i--) {
+            Models.Chapter ch = c.chapters.get(i);
+            if (hasChapter(c.book.bookId, ch.index, ch.itemId)) return i;
+        }
+        return -1;
     }
 
     /** 记录里「已下载到」的章节在目录列表中的位置（找不到返回 -1）。 */
@@ -259,6 +275,10 @@ public final class BookStore {
         if (remote == null) return local;
         Models.Catalog out = new Models.Catalog();
         out.book = remote.book != null ? remote.book : local.book;
+        if (out.book != null && (out.book.source == null || out.book.source.isEmpty())
+                && local.book != null && local.book.source != null) {
+            out.book.source = local.book.source;
+        }
         out.lastVolume = local.lastVolume;
         out.lastChapter = local.lastChapter;
         out.lastItemId = local.lastItemId;
@@ -284,6 +304,7 @@ public final class BookStore {
                 ch.wordNumber = r.wordNumber;
                 ch.contentMd5 = r.contentMd5;
                 ch.version = r.version;
+                ch.vip = r.vip;
                 ch.index = out.chapters.size();
                 out.chapters.add(ch);
                 seen.put(ch.itemId, "1");

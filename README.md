@@ -18,6 +18,16 @@
 - 加载 / 搜索 / 下载失败自动重试（最多 5 次），全部失败弹通知
 - UI：Win11 Fluent 风格（Mica 底色、圆角卡片、Accent 蓝、Pivot 下划线）
 
+## 1.2.1 新增
+
+- **推荐第三方 API：菠萝包轻小说（SFACG）**（「官方api与第三方api启用」里，独立的「推荐第三方 API」区域）
+  - 搜索 / 详情 / 目录 / 免费章节正文可直接用；VIP/需订阅章节需要登录已购买该章的账号，未购买的会自动跳过（不绕过付费）
+  - 支持账号密码登录（自动登记设备）、粘贴 Cookie（需含 `session_APP`）与退出登录；Cookie 只保存在本机
+  - SFSecurity v2 请求签名、正文单字密文字典、设备登记流程均为社区开源项目逆向整理并内置
+  - 菠萝包书的书号统一用 `sf_数字`，与番茄书库分开存放；书卡上标「菠萝包」
+  - 搜索页「第三方 API」下拉里会出现「推荐：菠萝包轻小说」；按书自动选择来源，番茄书不受影响
+- 修复：下载记录「已下载到哪一章」改为按实际存在的分章文件定位，避免菠萝包 VIP 章节跳过时记到目录末尾
+
 ## 1.2.0 新增
 
 - **设置左侧五大选项卡**：基础设置与格式 / 网络与资源调度 / 官方api与第三方api启用 / 补齐依赖文件 / 外观；
@@ -36,13 +46,14 @@
 
 ```
 src/com/tomato/lite/        界面（MainActivity / BookDetailActivity / Ui）
-src/com/tomato/lite/core/   协议与核心（FqClient / FqSign / FqProto / FqCrypto /
-                            FqHttp / BookStore / DownloadEngine / Exporter / Models / Dbg）
+src/com/tomato/lite/core/   协议与核心（FqClient / SfClient / BookApi / SfDict / FqSign /
+                            FqProto / FqCrypto / FqHttp / BookStore / DownloadEngine / Exporter / Models / Dbg）
 res/                        Fluent 调色板 / drawable / 图标
-tests/                      命令行自测（FqIntegrationTest / FqStressTest / FqEngineTest / FqSelfTest）
+tests/                      命令行自测（FqIntegrationTest / FqStressTest / FqEngineTest / FqSelfTest / SfSelfTest）
 AndroidManifest.xml         清单（含权限声明）
 build.sh                    构建脚本（aapt2 → javac → D8 → zipalign → apksigner）
 assets/fontmap.json         字体映射
+assets/sfacg_dict.json      菠萝包正文密文单字映射字典
 assets/busybox              随 APK 打包的 BusyBox（64 位 ARM）
 ```
 

@@ -6,6 +6,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
 
@@ -14,6 +16,7 @@ final class FqHttp {
     static final class Resp {
         int code;
         byte[] body;
+        final List<String> setCookie = new ArrayList<String>();
         String text() { return FqCrypto.utf8(body == null ? new byte[0] : body); }
     }
 
@@ -45,6 +48,16 @@ final class FqHttp {
         }
         Resp r = new Resp();
         r.code = c.getResponseCode();
+        try {
+            Map<String, List<String>> hf = c.getHeaderFields();
+            if (hf != null) {
+                for (Map.Entry<String, List<String>> e : hf.entrySet()) {
+                    if (e.getKey() != null && e.getKey().equalsIgnoreCase("set-cookie") && e.getValue() != null) {
+                        r.setCookie.addAll(e.getValue());
+                    }
+                }
+            }
+        } catch (Exception e) { }
         InputStream in;
         try {
             in = r.code >= 400 ? c.getErrorStream() : c.getInputStream();

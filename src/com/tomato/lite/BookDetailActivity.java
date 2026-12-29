@@ -17,12 +17,14 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.tomato.lite.core.BookApi;
 import com.tomato.lite.core.BookStore;
 import com.tomato.lite.core.Dbg;
 import com.tomato.lite.core.DownloadEngine;
 import com.tomato.lite.core.Exporter;
 import com.tomato.lite.core.Formats;
 import com.tomato.lite.core.FqClient;
+import com.tomato.lite.core.SfClient;
 import com.tomato.lite.core.Models;
 
 import java.io.File;
@@ -188,8 +190,17 @@ public class BookDetailActivity extends Activity {
                 if (local != null) {
                     ui.post(new Runnable() { public void run() { catalog = local; render(); } });
                 }
+                if (SfClient.isSfBookId(bookId) && !app.sfOn()) {
+                    if (local == null) {
+                        ui.post(new Runnable() { public void run() {
+                            titleView.setText("菠萝包书源已关闭");
+                            statusTitle.setText("到设置 → 推荐第三方 API 打开后可重新搜索与下载");
+                        } });
+                    }
+                    return;
+                }
                 try {
-                    final FqClient c = app.newClient();
+                    final BookApi c = app.clientForBook(bookId);
                     final Models.Catalog remote = c.catalog(bookId);
                     final Models.Catalog merged = BookStore.mergeForUpdate(local, remote);
                     final int mp = BookStore.markPosition(merged);
@@ -205,12 +216,18 @@ public class BookDetailActivity extends Activity {
                     } });
                 } catch (final Exception e) {
                     Dbg.log("loadCatalog fail " + e.getMessage());
+                    final String msg;
+                    if (SfClient.isSfBookId(bookId) && !app.sfOn()) {
+                        msg = "菠萝包书源已关闭，请到设置 → 推荐第三方 API 打开";
+                    } else {
+                        msg = "加载失败（已重试 5 次）：" + e.getMessage();
+                    }
                     ui.post(new Runnable() { public void run() {
                         if (catalog == null) {
                             titleView.setText("加载失败");
-                            statusTitle.setText(e.getMessage());
+                            statusTitle.setText(msg);
                         }
-                        Toasting("加载失败（已重试 5 次）：" + e.getMessage());
+                        Toasting(msg);
                     } });
                 }
             }
@@ -224,7 +241,8 @@ public class BookDetailActivity extends Activity {
     private void render() {
         final Models.Catalog c = catalog;
         titleView.setText(c.book.title);
-        String meta = c.book.author + " · " + c.book.categoryLine() + " · " + c.book.wordCount + " 字 · " + (c.book.finished ? "完结" : "连载");
+        boolean sfBook = SfClient.isSfBookId(c.book.bookId);
+        String meta = (sfBook ? "菠萝包 · " : "") + c.book.author + " · " + c.book.categoryLine() + " · " + c.book.wordCount + " 字 · " + (c.book.finished ? "完结" : "连载");
         statusTitle.setText(meta);
         infoBox.removeAllViews();
         infoBox.addView(Ui.h2(this, c.book.title));
@@ -237,13 +255,17 @@ public class BookDetailActivity extends Activity {
         infoBox.addView(abs);
 
         final int total = c.chapters.size();
+        int vipCount = 0;
+        for (Models.Chapter cc : c.chapters) if (cc.vip) vipCount++;
+        final int readable = total - vipCount;
         final int markPos = BookStore.markPosition(c);
         int have = store.downloadedCount(c);
         if (markPos >= 0) have = Math.max(have, Math.min(total, markPos + 1));
         progressText.setText("已下载 " + have + "/" + total + " 章"
+                + (vipCount > 0 ? "（其中 VIP/需订阅 " + vipCount + " 章，纯文本不可下载）" : "")
                 + (markPos >= 0 ? " · 到「" + c.lastVolume + " · " + c.lastChapter + "」" : "")
                 + " · 并行线程 " + app.prefs.getInt("threads", DownloadEngine.DEFAULT_THREADS));
-        bar.setProgress(total == 0 ? 0 : (int) (have * 100.0 / total));
+        bar.setProgress(readable <= 0 ? 100 : (int) (Math.min(have, readable) * 100.0 / readable));
         downloadBtn.setEnabled(!running);
         exportBtn.setEnabled(!running);
         updateBtn.setEnabled(!running);
@@ -260,8 +282,14 @@ public class BookDetailActivity extends Activity {
             t.setSingleLine(true);
             t.setEllipsize(TextUtils.TruncateAt.END);
             t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            TextView tag = Ui.caption(this, has ? "已缓存" : "未下载");
-            tag.setTextColor(has ? Ui.SUCCESS : Ui.TEXT3);
+            TextView tag;
+            if (ch.vip) {
+                tag = Ui.caption(this, "VIP · 需订阅");
+                tag.setTextColor(Ui.DANGER);
+            } else {
+                tag = Ui.caption(this, has ? "已缓存" : "未下载");
+                tag.setTextColor(has ? Ui.SUCCESS : Ui.TEXT3);
+            }
             row.addView(t);
             row.addView(tag);
             int p = Ui.dp(this, 4);
@@ -276,22 +304,34 @@ public class BookDetailActivity extends Activity {
     private void startDownload(final String bookId) {
         Dbg.log("click download running=" + running + " catalog=" + (catalog == null ? -1 : catalog.chapters.size()));
         if (running || catalog == null) return;
+        if (SfClient.isSfBookId(bookId) && !app.sfOn()) {
+            Toasting("菠萝包书源已关闭，请到设置 → 推荐第三方 API 打开后再下载");
+            return;
+        }
         if (catalog.chapters.isEmpty()) { Toasting("目录还没加载好，稍后再试"); return; }
         running = true;
         final Models.Catalog c = catalog;
         final int markPos = BookStore.markPosition(c);
         final Models.Catalog dl = new Models.Catalog();
         dl.book = c.book;
+        final boolean sfDl = SfClient.isSfBookId(bookId);
+        int vipSkipped = 0;
         for (int i = 0; i < c.chapters.size(); i++) {
             if (markPos >= 0 && i <= markPos) continue;
+            if (sfDl && c.chapters.get(i).vip) { vipSkipped++; continue; }
             dl.chapters.add(c.chapters.get(i));
+        }
+        if (dl.chapters.isEmpty() && vipSkipped > 0) {
+            Toasting("这本书剩下的章节都是 VIP/需订阅章节，纯文本下载不可用");
+            running = false;
+            return;
         }
         final int threads = DownloadEngine.clampThreads(app.prefs.getInt("threads", DownloadEngine.DEFAULT_THREADS));
         downloadBtn.setEnabled(false);
         cancelBtn.setEnabled(true);
         exportBtn.setEnabled(false);
         updateBtn.setEnabled(false);
-        final FqClient client = app.newClient();
+        final BookApi client = app.clientForBook(bookId);
         engine = new DownloadEngine(client, store, new DownloadEngine.Listener() {
             public void onProgress(final DownloadEngine.Progress p) {
                 if (p.finished) Dbg.log("ui sees finished done=" + p.done + " failed=" + p.failed);
@@ -299,7 +339,7 @@ public class BookDetailActivity extends Activity {
                     bar.setProgress(p.total == 0 ? 0 : (int) (p.done * 100.0 / p.total));
                     progressText.setText(p.running
                             ? ("正在下载 " + p.done + "/" + p.total + " · 失败 " + p.failed + " · 线程 " + threads)
-                            : (p.cancelled ? "已取消" : "下载完成") + " " + p.done + "/" + p.total + " · 失败 " + p.failed);
+                            : (p.cancelled ? "已中断（被取消或需要登录）" : "下载完成") + " " + p.done + "/" + p.total + " · 失败 " + p.failed);
                     if (p.finished) {
                         running = false;
                         downloadBtn.setEnabled(true);
@@ -359,12 +399,13 @@ public class BookDetailActivity extends Activity {
                     }
                 }
                 final int total = c.chapters.size();
-                if (total > 0) {
-                    Models.Chapter last = c.chapters.get(total - 1);
+                int lastPos = store.lastDownloadedPos(c);
+                if (lastPos >= 0) {
+                    Models.Chapter last = c.chapters.get(lastPos);
                     c.lastVolume = last.volumeName;
                     c.lastChapter = last.title;
                     c.lastItemId = last.itemId;
-                    c.downLoaded = total;
+                    c.downLoaded = store.downloadedCount(c);
                     c.markedAt = System.currentTimeMillis();
                 }
                 store.saveRecord(c);

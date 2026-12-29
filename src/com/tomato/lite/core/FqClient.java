@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 /** Fanqie APP gateway client: device registration, search, catalog, chapters. */
-public final class FqClient {
+public final class FqClient implements BookApi {
     public static final class ApiException extends Exception {
         public final int code;
         public final String body;

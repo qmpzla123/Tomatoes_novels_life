@@ -9,7 +9,7 @@ public final class Models {
 
     public static final class Book {
         public String bookId = "", title = "", author = "", abstractText = "", category = "",
-                coverUrl = "", lastChapterTitle = "", status = "unknown";
+                coverUrl = "", lastChapterTitle = "", status = "unknown", source = "";
         public long wordCount = 0, readCount = 0;
         public double score = 0;
         public boolean finished;
@@ -25,6 +25,8 @@ public final class Models {
         public int index = 0;
         public long wordNumber = 0;
         public String contentMd5 = "", version = "";
+        /** 是否为需要订阅/付费才能读取的章节（菠萝包 VIP 章节）。 */
+        public boolean vip = false;
     }
 
     public static final class Catalog {

@@ -7,15 +7,20 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Environment;
 
+import com.tomato.lite.core.BookApi;
 import com.tomato.lite.core.BookStore;
 import com.tomato.lite.core.Dbg;
 import com.tomato.lite.core.Formats;
 import com.tomato.lite.core.FqClient;
 import com.tomato.lite.core.FqProto;
 import com.tomato.lite.core.J;
+import com.tomato.lite.core.SfClient;
+import com.tomato.lite.core.SfDict;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,6 +46,7 @@ public class App extends Application {
         } catch (Exception e) { }
         Dbg.init(this);
         Dbg.log("App.onCreate");
+        loadSfDict();
         store = new BookStore(storeDir(this));
         profileStore = new FqClient.ProfileStore() {
             public FqProto.Profile load() {
@@ -88,14 +94,28 @@ public class App extends Application {
         client = new FqClient(profileStore, 20000);
     }
 
-    /** 是否至少有一个「已填地址」的第三方 API（第三方开关也须打开）。 */
+    /** 启动时把 APK 里自带的菠萝包正文密文字典读进内存。 */
+    private void loadSfDict() {
+        InputStream in = null;
+        try {
+            in = getAssets().open("sfacg_dict.json");
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            SfDict.loadJson(new String(bo.toByteArray(), "UTF-8"));
+        } catch (Exception e) {
+            Dbg.log("sfacg dict load fail: " + e.getMessage());
+        } finally {
+            if (in != null) try { in.close(); } catch (Exception e) { }
+        }
+    }
+
+    /** 是否至少有一个「已填地址」的第三方 API（第三方开关也须打开）；推荐第三方 API（菠萝包）启用也算。 */
     public boolean hasUsableProvider() {
         try {
             if (!prefs.getBool("thirdApiOn", false)) return false;
-            List<String[]> ps = providers();
-            for (String[] p : ps) {
-                if (p != null && p.length > 1 && p[1] != null && !p[1].trim().isEmpty()) return true;
-            }
+            return anyCustomProvider();
         } catch (Exception e) { }
         return false;
     }
@@ -103,29 +123,87 @@ public class App extends Application {
     /** 搜索页默认选谁：官方被关且第三方可用 → 第三方；否则官方。 */
     public boolean useThirdNow() {
         try {
-            if (!hasUsableProvider()) return false;
+            boolean usable = sfOn() || (prefs.getBool("thirdApiOn", false) && anyCustomProvider());
+            if (!usable) return false;
             boolean officialOn = prefs.getBool("officialApiOn", true);
             if (!officialOn) return true;
             return prefs.getBool("useThird", false);
         } catch (Exception e) { return false; }
     }
 
+    /** 是否有填了地址的自定义番茄兼容第三方。 */
+    private boolean anyCustomProvider() {
+        List<String[]> ps = providers();
+        for (String[] p : ps) {
+            if (p != null && p.length > 1 && p[1] != null && !p[1].trim().isEmpty()) return true;
+        }
+        return false;
+    }
+
+    /** 推荐第三方 API（菠萝包轻小说 / SFACG）是否启用。 */
+    public boolean sfOn() {
+        try { return prefs.getBool("sfOn", false); } catch (Exception e) { return false; }
+    }
+
+    /** 菠萝包是否已保存登录 Cookie。 */
+    public boolean sfLoggedIn() {
+        try {
+            String c = prefs.getString("sfCookie", "");
+            return c != null && !c.trim().isEmpty();
+        } catch (Exception e) { return false; }
+    }
+
+    /** 菠萝包设备号（大小写统一为大写 UUID）：默认社区公开令牌，免费章节可免登录。 */
+    public String sfDeviceId() {
+        String d = prefs.getString("sfDeviceId", "");
+        if (d == null || d.trim().length() != 36) {
+            d = SfClient.DEFAULT_DEVICE_ID;
+        }
+        return d.trim().toUpperCase();
+    }
+
+    /** 菠萝包客户端（搜索/目录/正文）。 */
+    public SfClient newSfClient() {
+        return new SfClient(SfClient.DEFAULT_BASE, prefs.getString("sfCookie", ""), sfDeviceId());
+    }
+
     /**
      * 目录/下载/更新用的客户端：只要官方 API 开关是开的，一律走番茄官方 API（保证下载永远可用）；
      * 只有用户关掉官方 API 且有可用第三方时才走第三方，其余情况回退官方。
      */
-    public FqClient newClient() {
+    public BookApi newClient() {
         boolean third = false;
+        int sel = 0;
         try {
             third = !prefs.getBool("officialApiOn", true) && hasUsableProvider();
+            sel = prefs.getInt("apiProvider", 0);
+            if (third && sel == SF_PROVIDER) {
+                // 下载番茄书时不走菠萝包：用第一条可用的番茄兼容第三方，没有就回退官方
+                List<String[]> ps = providers();
+                int pick = -1;
+                for (int i = 0; i < ps.size(); i++) {
+                    if (ps.get(i)[1] != null && !ps.get(i)[1].trim().isEmpty()) { pick = i; break; }
+                }
+                if (pick < 0) third = false;
+                else sel = pick;
+            }
         } catch (Exception e) { }
-        FqClient c = newClientFor(third, prefs.getInt("apiProvider", 0));
-        Dbg.log("newClient third=" + third + " (downloads)");
+        BookApi c = newClientFor(third, sel);
+        Dbg.log("newClient third=" + third + " sel=" + sel + " (downloads)");
         return c;
     }
 
+    /** 按书的来源选客户端：sf_ 开头走菠萝包，其余走番茄路径。 */
+    public BookApi clientForBook(String bookId) {
+        if (SfClient.isSfBookId(bookId)) return newSfClient();
+        return newClient();
+    }
+
     /** 按指定来源建客户端；third 为 true 但第三方未启用/无有效地址时会回退番茄官方 API。 */
-    public FqClient newClientFor(boolean third, int providerSel) {
+    public BookApi newClientFor(boolean third, int providerSel) {
+        if (third && providerSel == SF_PROVIDER && sfOn()) {
+            return newSfClient();
+        }
         FqClient c = new FqClient(profileStore, 20000);
         try {
             if (third && prefs.getBool("thirdApiOn", false)) {
@@ -143,6 +221,9 @@ public class App extends Application {
         } catch (Exception e) { /* 配置坏了就继续用番茄官方 API */ }
         return c;
     }
+
+    /** 第三方 API 下拉里「推荐：菠萝包轻小说」的保留编号。 */
+    public static final int SF_PROVIDER = -2;
 
     /** 是否存在「已启用且填了地址」的第三方 API。 */
     public boolean thirdApiUsable() { return hasUsableProvider(); }
