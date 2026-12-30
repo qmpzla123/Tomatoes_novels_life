@@ -14,7 +14,9 @@ import com.tomato.lite.core.Formats;
 import com.tomato.lite.core.FqClient;
 import com.tomato.lite.core.FqProto;
 import com.tomato.lite.core.J;
+import com.tomato.lite.core.QqClient;
 import com.tomato.lite.core.SfClient;
+import com.tomato.lite.core.SqClient;
 import com.tomato.lite.core.SfDict;
 
 import java.io.ByteArrayOutputStream;
@@ -123,7 +125,7 @@ public class App extends Application {
     /** 搜索页默认选谁：官方被关且第三方可用 → 第三方；否则官方。 */
     public boolean useThirdNow() {
         try {
-            boolean usable = sfOn() || (prefs.getBool("thirdApiOn", false) && anyCustomProvider());
+            boolean usable = sfOn() || qqOn() || sqOn() || (prefs.getBool("thirdApiOn", false) && anyCustomProvider());
             if (!usable) return false;
             boolean officialOn = prefs.getBool("officialApiOn", true);
             if (!officialOn) return true;
@@ -167,6 +169,32 @@ public class App extends Application {
         return new SfClient(SfClient.DEFAULT_BASE, prefs.getString("sfCookie", ""), sfDeviceId());
     }
 
+    /** 推荐第三方：QQ阅读是否启用。 */
+    public boolean qqOn() {
+        try { return prefs.getBool("qqOn", false); } catch (Exception e) { return false; }
+    }
+
+    /** 推荐第三方：QQ阅读是否已保存 Cookie。 */
+    public boolean qqLoggedIn() {
+        try {
+            String c = prefs.getString("qqCookie", "");
+            return c != null && !c.trim().isEmpty();
+        } catch (Exception e) { return false; }
+    }
+
+    public QqClient newQqClient() {
+        return new QqClient(prefs.getString("qqCookie", ""));
+    }
+
+    /** 推荐第三方：书旗小说是否启用。 */
+    public boolean sqOn() {
+        try { return prefs.getBool("shuqiOn", false); } catch (Exception e) { return false; }
+    }
+
+    public SqClient newSqClient() {
+        return new SqClient();
+    }
+
     /**
      * 目录/下载/更新用的客户端：只要官方 API 开关是开的，一律走番茄官方 API（保证下载永远可用）；
      * 只有用户关掉官方 API 且有可用第三方时才走第三方，其余情况回退官方。
@@ -177,7 +205,7 @@ public class App extends Application {
         try {
             third = !prefs.getBool("officialApiOn", true) && hasUsableProvider();
             sel = prefs.getInt("apiProvider", 0);
-            if (third && sel == SF_PROVIDER) {
+            if (third && (sel == SF_PROVIDER || sel == QQ_PROVIDER || sel == SQ_PROVIDER)) {
                 // 下载番茄书时不走菠萝包：用第一条可用的番茄兼容第三方，没有就回退官方
                 List<String[]> ps = providers();
                 int pick = -1;
@@ -193,9 +221,11 @@ public class App extends Application {
         return c;
     }
 
-    /** 按书的来源选客户端：sf_ 开头走菠萝包，其余走番茄路径。 */
+    /** 按书的来源选客户端：sf_ 菠萝包 / qq_ QQ阅读 / sq_ 书旗，其余走番茄路径。 */
     public BookApi clientForBook(String bookId) {
         if (SfClient.isSfBookId(bookId)) return newSfClient();
+        if (QqClient.isQqBookId(bookId)) return newQqClient();
+        if (SqClient.isSqBookId(bookId)) return newSqClient();
         return newClient();
     }
 
@@ -203,6 +233,12 @@ public class App extends Application {
     public BookApi newClientFor(boolean third, int providerSel) {
         if (third && providerSel == SF_PROVIDER && sfOn()) {
             return newSfClient();
+        }
+        if (third && providerSel == QQ_PROVIDER && qqOn()) {
+            return newQqClient();
+        }
+        if (third && providerSel == SQ_PROVIDER && sqOn()) {
+            return newSqClient();
         }
         FqClient c = new FqClient(profileStore, 20000);
         try {
@@ -224,6 +260,10 @@ public class App extends Application {
 
     /** 第三方 API 下拉里「推荐：菠萝包轻小说」的保留编号。 */
     public static final int SF_PROVIDER = -2;
+    /** 推荐第三方：QQ阅读的保留编号。 */
+    public static final int QQ_PROVIDER = -3;
+    /** 推荐第三方：书旗小说的保留编号。 */
+    public static final int SQ_PROVIDER = -4;
 
     /** 是否存在「已启用且填了地址」的第三方 API。 */
     public boolean thirdApiUsable() { return hasUsableProvider(); }

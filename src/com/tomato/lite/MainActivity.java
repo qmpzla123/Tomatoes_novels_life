@@ -43,7 +43,10 @@ import com.tomato.lite.core.Exporter;
 import com.tomato.lite.core.Formats;
 import com.tomato.lite.core.FqClient;
 import com.tomato.lite.core.Models;
+import com.tomato.lite.core.QqClient;
 import com.tomato.lite.core.SfClient;
+import com.tomato.lite.core.SqClient;
+import com.tomato.lite.core.UpdateChecker;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -60,11 +63,11 @@ public class MainActivity extends Activity {
     private FrameLayout bodyHost;
     private ScrollView mainScroll, settingsScroll;
     private int tab = 0; // 0 library, 1 search, 2 settings
-    private int settingsTab = 0; // 0 基础 1 网络 2 API 3 依赖 4 外观
+    private int settingsTab = 0; // 0 基础 1 网络 2 API 3 依赖 4 外观 5 关于
     private boolean settingsHostBuilt = false;
-    private final ImageView[] settingsIcons = new ImageView[5];
-    private final TextView[] settingsLabels = new TextView[5];
-    private final LinearLayout[] settingsTabViews = new LinearLayout[5];
+    private final ImageView[] settingsIcons = new ImageView[6];
+    private final TextView[] settingsLabels = new TextView[6];
+    private final LinearLayout[] settingsTabViews = new LinearLayout[6];
     private TextView[] tabViews = new TextView[3];
     private View[] tabLines = new View[3];
     private boolean busy = false;
@@ -78,13 +81,13 @@ public class MainActivity extends Activity {
     private static final int REQUEST_FOLDER_TREE = 4201;
 
     private static final String[] SETTINGS_FULL = {
-            "基础设置与格式", "网络与资源调度", "官方api与第三方api启用", "补齐依赖文件", "外观"
+            "基础设置与格式", "网络与资源调度", "官方api与第三方api启用", "补齐依赖文件", "外观", "关于"
     };
     private static final String[] SETTINGS_TAB_LABEL = {
-            "基础设置\n与格式", "网络与\n资源调度", "官方api\n与第三方\napi启用", "补齐依赖\n文件", "外观"
+            "基础设置\n与格式", "网络与\n资源调度", "官方api\n与第三方\napi启用", "补齐依赖\n文件", "外观", "关于"
     };
     private static final int[] SETTINGS_ICONS = {
-            R.drawable.ic_basic, R.drawable.ic_net, R.drawable.ic_api, R.drawable.ic_deps, R.drawable.ic_theme
+            R.drawable.ic_basic, R.drawable.ic_net, R.drawable.ic_api, R.drawable.ic_deps, R.drawable.ic_theme, R.drawable.ic_about
     };
 
     @Override
@@ -95,17 +98,17 @@ public class MainActivity extends Activity {
             Ui.applyTheme(Ui.resolveDark(this, app.prefs.getString("theme", "light")), app.prefs.getString("accent", "blue"));
             Formats.setNameMode(app.prefs.getInt("nameMode", 3));
         } catch (Exception e) { }
-        settingsTab = Math.max(0, Math.min(4, app.prefs.getInt("settingsTab", 0)));
+        settingsTab = Math.max(0, Math.min(5, app.prefs.getInt("settingsTab", 0)));
         buildFrame();
         int startTab = 0;
         if (savedInstanceState != null) {
             startTab = savedInstanceState.getInt("tab", 0);
-            settingsTab = Math.max(0, Math.min(4, savedInstanceState.getInt("settingsTab", settingsTab)));
+            settingsTab = Math.max(0, Math.min(5, savedInstanceState.getInt("settingsTab", settingsTab)));
         } else {
             int restore = app.prefs.getInt("restoreTab", -1);
             if (restore >= 0) {
                 startTab = restore;
-                settingsTab = Math.max(0, Math.min(4, app.prefs.getInt("restoreSettingsTab", settingsTab)));
+                settingsTab = Math.max(0, Math.min(5, app.prefs.getInt("restoreSettingsTab", settingsTab)));
             }
         }
         // 切主题时记下的位置只消费一次，避免下次冷启动还停在上次的设置页
@@ -114,6 +117,7 @@ public class MainActivity extends Activity {
         showTab(startTab);
         requestStartPermissions();
         Ui.styleWindow(this);
+        try { autoCheckUpdate(); } catch (Exception e) { }
     }
 
     /** 打开应用时申请系统权限：访问手机存储 + 网络访问。 */
@@ -207,7 +211,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 设置页外框：左侧竖排五大选项卡 + 右侧滚动内容。 */
+    /** 设置页外框：左侧竖排选项卡 + 右侧滚动内容。 */
     private void buildSettingsHost() {
         if (settingsHostBuilt) return;
         settingsHostBuilt = true;
@@ -217,7 +221,7 @@ public class MainActivity extends Activity {
         settingsLeft = Ui.col(this);
         settingsLeft.setBackgroundColor(Ui.LAYER);
         settingsLeft.setPadding(Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10));
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 6; i++) {
             final int si = i;
             LinearLayout t = Ui.col(this);
             t.setGravity(Gravity.CENTER);
@@ -277,7 +281,7 @@ public class MainActivity extends Activity {
     }
 
     private void selectSettingsTab(int idx) {
-        settingsTab = Math.max(0, Math.min(4, idx));
+        settingsTab = Math.max(0, Math.min(5, idx));
         app.prefs.putInt("settingsTab", settingsTab);
         content = settingsContent;
         content.removeAllViews();
@@ -286,7 +290,7 @@ public class MainActivity extends Activity {
     }
 
     private void highlightSettingsTabs() {
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 6; i++) {
             boolean on = i == settingsTab;
             if (settingsIcons[i] != null) settingsIcons[i].setColorFilter(on ? Ui.ACCENT : Ui.TEXT2);
             if (settingsLabels[i] != null) {
@@ -338,7 +342,7 @@ public class MainActivity extends Activity {
             TextView name = Ui.h2(this, c.book.title);
             name.setSingleLine(true);
             left.addView(name);
-            TextView meta = Ui.caption(this, (SfClient.isSfBookId(c.book.bookId) ? "菠萝包 · " : "") + c.book.author + " · " + c.book.categoryLine() + " · " + stat);
+            TextView meta = Ui.caption(this, sourceLabel(c.book.bookId) + c.book.author + " · " + c.book.categoryLine() + " · " + stat);
             left.addView(meta);
             top.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             TextView update = Ui.text(this, "更新", 13, Ui.ACCENT, true);
@@ -370,6 +374,14 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "菠萝包书源已关闭，请到设置 → 推荐第三方 API 打开后再更新", Toast.LENGTH_LONG).show();
             return;
         }
+        if (QqClient.isQqBookId(local.book.bookId) && !app.qqOn()) {
+            Toast.makeText(this, "QQ阅读书源已关闭，请到设置 → 推荐第三方 API 打开后再更新", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (SqClient.isSqBookId(local.book.bookId) && !app.sqOn()) {
+            Toast.makeText(this, "书旗书源已关闭，请到设置 → 推荐第三方 API 打开后再更新", Toast.LENGTH_LONG).show();
+            return;
+        }
         updating = true;
         if (updateStatus != null) updateStatus.setText("正在检查《" + local.book.title + "》的更新…");
         io.execute(new Runnable() {
@@ -383,10 +395,9 @@ public class MainActivity extends Activity {
                     final int added = markPos < 0 ? total : Math.max(0, total - (markPos + 1));
                     final Models.Catalog todo = new Models.Catalog();
                     todo.book = merged.book;
-                    final boolean sfUpd = SfClient.isSfBookId(merged.book.bookId);
                     for (int k = 0; k < total; k++) {
                         if (markPos >= 0 && k <= markPos) continue;
-                        if (sfUpd && merged.chapters.get(k).vip) continue;
+                        if (merged.chapters.get(k).vip) continue;
                         todo.chapters.add(merged.chapters.get(k));
                     }
                     DownloadEngine.Options opt = new DownloadEngine.Options();
@@ -498,6 +509,8 @@ public class MainActivity extends Activity {
     private void renderSearch() {
         final boolean thirdOn = app.prefs.getBool("thirdApiOn", false);
         final boolean sfOn = app.sfOn();
+        final boolean qqOn = app.qqOn();
+        final boolean sqOn = app.sqOn();
         final boolean officialOn = app.prefs.getBool("officialApiOn", true);
         final List<String[]> ps = app.providers();
         final List<String> pnames = new ArrayList<String>();
@@ -514,11 +527,21 @@ public class MainActivity extends Activity {
             pnames.add("推荐：菠萝包轻小说");
             pidx.add(App.SF_PROVIDER);
         }
+        if (app.qqOn()) {
+            pnames.add("推荐：QQ阅读");
+            pidx.add(App.QQ_PROVIDER);
+        }
+        if (app.sqOn()) {
+            pnames.add("推荐：书旗小说");
+            pidx.add(App.SQ_PROVIDER);
+        }
         final boolean thirdUsable = !pnames.isEmpty();
         final boolean[] useThird = {thirdUsable && app.useThirdNow()};
         if (!officialOn && thirdUsable) useThird[0] = true;
         final int[] providerSel = {app.prefs.getInt("apiProvider", 0)};
         if (providerSel[0] == App.SF_PROVIDER && !sfOn) providerSel[0] = 0;
+        if (providerSel[0] == App.QQ_PROVIDER && !app.qqOn()) providerSel[0] = 0;
+        if (providerSel[0] == App.SQ_PROVIDER && !app.sqOn()) providerSel[0] = 0;
         boolean selOk = false;
         for (int k = 0; k < pidx.size(); k++) if (pidx.get(k) == providerSel[0]) { selOk = true; break; }
         if (!selOk) providerSel[0] = pidx.isEmpty() ? 0 : pidx.get(0);
@@ -529,7 +552,7 @@ public class MainActivity extends Activity {
         clp.setMargins(0, 0, 0, Ui.dp(this, 8));
         srcCard.setLayoutParams(clp);
         srcCard.addView(Ui.h2(this, "搜索来源"));
-        TextView srcHint = Ui.caption(this, "切换搜索使用的 API 来源；下载与更新按书自动选择来源（番茄书走番茄官方/番茄兼容第三方，菠萝包书走菠萝包）。");
+        TextView srcHint = Ui.caption(this, "切换搜索使用的 API 来源；下载与更新按书自动选择来源（番茄走番茄接口，菠萝包/QQ阅读/书旗按书号前缀各走各的）。");
         srcHint.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
         srcCard.addView(srcHint);
         LinearLayout srcRow = Ui.row(this);
@@ -631,10 +654,10 @@ public class MainActivity extends Activity {
 
         LinearLayout direct = Ui.row(this);
         direct.setPadding(0, Ui.dp(this, 8), 0, 0);
-        TextView hint = Ui.caption(this, "也可以直接按书号下载（番茄书号，或 sf_数字 表示菠萝包）：");
+        TextView hint = Ui.caption(this, "也可以直接按书号下载（番茄书号；sf_ 菠萝包、qq_ QQ阅读、sq_ 书旗）：");
         direct.addView(hint);
         final EditText bid = new EditText(this);
-        bid.setHint("book_id / sf_12345");
+        bid.setHint("book_id / sf_12345 / qq_12345 / sq_12345");
         bid.setTextSize(13);
         bid.setSingleLine(true);
         bid.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
@@ -712,8 +735,7 @@ public class MainActivity extends Activity {
         lp.setMargins(0, 0, 0, Ui.dp(this, 8));
         card.setLayoutParams(lp);
         card.addView(Ui.h2(this, b.title));
-        boolean sfB = (b.source != null && b.source.equals("sfacg")) || SfClient.isSfBookId(b.bookId);
-        String meta = (sfB ? "菠萝包 · " : "") + b.author + " · " + b.categoryLine() + (b.wordCount > 0 ? " · " + Ui.human(b.wordCount) + "字" : "") + (b.finished ? " · 完结" : "");
+        String meta = sourceLabel(b.bookId) + b.author + " · " + b.categoryLine() + (b.wordCount > 0 ? " · " + Ui.human(b.wordCount) + "字" : "") + (b.finished ? " · 完结" : "");
         card.addView(Ui.caption(this, meta));
         if (b.abstractText != null && !b.abstractText.isEmpty()) {
             TextView a = Ui.caption(this, b.abstractText.length() > 90 ? b.abstractText.substring(0, 90) + "…" : b.abstractText);
@@ -736,7 +758,7 @@ public class MainActivity extends Activity {
     }
 
     // ---------- Settings ----------
-    /** 按当前 settingsTab 渲染对应的一栏（左侧五大选项卡选哪栏，右侧就画哪栏）。 */
+    /** 按当前 settingsTab 渲染对应的一栏（左侧选项卡选哪栏，右侧就画哪栏）。 */
     private void renderSettings() {
         content.removeAllViews();
         switch (settingsTab) {
@@ -744,7 +766,8 @@ public class MainActivity extends Activity {
             case 1: renderSettingsNetwork(); break;
             case 2: renderSettingsApi(); break;
             case 3: renderSettingsDeps(); break;
-            default: renderSettingsAppearance(); break;
+            case 4: renderSettingsAppearance(); break;
+            default: renderSettingsAbout(); break;
         }
     }
 
@@ -1159,8 +1182,17 @@ public class MainActivity extends Activity {
         cSwi.addView(thirdRow);
         content.addView(cSwi);
 
-        // 推荐第三方 API（菠萝包轻小说 / SFACG）
+        // 推荐第三方 API（菠萝包轻小说 / QQ阅读 / 书旗小说）
+        LinearLayout sfHead = Ui.card(this);
+        sfHead.setLayoutParams(cardLp);
+        sfHead.addView(Ui.h2(this, "推荐第三方 API"));
+        TextView sfHeadCap = Ui.caption(this, "以下书源来自社区开源项目整理的接口（非官方开放接口），与上面的番茄兼容第三方相互独立；书号各自加前缀（sf_ / qq_ / sq_），互不混用。");
+        sfHeadCap.setPadding(0, Ui.dp(this, 4), 0, 0);
+        sfHead.addView(sfHeadCap);
+        content.addView(sfHead);
         content.addView(buildSfRecommendedCard(cardLp));
+        content.addView(buildQqRecommendedCard(cardLp));
+        content.addView(buildSqRecommendedCard(cardLp));
 
         // 第三方 API 列表
         LinearLayout cList = Ui.card(this);
@@ -1244,7 +1276,7 @@ public class MainActivity extends Activity {
         LinearLayout cNote = Ui.card(this);
         cNote.setLayoutParams(cardLp);
         cNote.addView(Ui.h2(this, "说明"));
-        TextView t = Ui.body(this, "• 下载与更新默认始终走番茄官方 API；关闭官方 API 需要先有可用的第三方 API。\n• 搜索页可切换本次搜索用「官方 / 第三方」并选择具体某个第三方 API。\n• 菠萝包（推荐第三方）的书按书号前缀自动走菠萝包，其他书仍走番茄路径，互不干扰。\n• 配置损坏或第三方地址为空时会自动回退番茄官方 API，不会导致下不了书。");
+        TextView t = Ui.body(this, "• 下载与更新默认始终走番茄官方 API；关闭官方 API 需要先有可用的第三方 API。\n• 搜索页可切换本次搜索用「官方 / 第三方」并选择具体某个第三方 API。\n• 推荐第三方（菠萝包 / QQ阅读 / 书旗）的书按书号前缀自动走各自书源，其余书仍走番茄路径，互不干扰。\n• 配置损坏或第三方地址为空时会自动回退番茄官方 API，不会导致下不了书。");
         t.setPadding(0, Ui.dp(this, 6), 0, 0);
         cNote.addView(t);
         content.addView(cNote);
@@ -1258,8 +1290,8 @@ public class MainActivity extends Activity {
         card.setLayoutParams(cardLp);
         LinearLayout head = Ui.row(this);
         LinearLayout hcol = Ui.col(this);
-        hcol.addView(Ui.h2(this, "推荐第三方 API"));
-        hcol.addView(Ui.caption(this, "社区开源项目逆向所得的公开 App 接口，已适配进本应用；与上面的番茄兼容第三方相互独立。"));
+        hcol.addView(Ui.h2(this, "菠萝包轻小说（推荐第三方 · 可选）"));
+        hcol.addView(Ui.caption(this, "来自开源项目整理的 App 接口（SFACG）：免费章节可直接读，VIP 章节需已购买账号。"));
         head.addView(hcol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         head.addView(Ui.pill(this, sfOn ? "已启用" : "未启用",
                 sfOn ? Ui.ACCENT_LIGHT : Ui.LAYER, sfOn ? Ui.ACCENT : Ui.TEXT2));
@@ -1350,6 +1382,376 @@ public class MainActivity extends Activity {
         tips.setPadding(0, Ui.dp(this, 6), 0, 0);
         card.addView(tips);
         return card;
+    }
+
+    /** 推荐第三方 API：QQ阅读（免费书直读，VIP 需购买 + 粘贴 Cookie）。 */
+    private LinearLayout buildQqRecommendedCard(LinearLayout.LayoutParams cardLp) {
+        final boolean on = app.qqOn();
+        final boolean logged = app.qqLoggedIn();
+        LinearLayout card = Ui.card(this);
+        card.setLayoutParams(cardLp);
+        LinearLayout head = Ui.row(this);
+        LinearLayout hcol = Ui.col(this);
+        hcol.addView(Ui.h2(this, "QQ阅读（推荐第三方 · 可选）"));
+        hcol.addView(Ui.caption(this, "来自开源项目的网页接口；免费章节可直接读，VIP 章节需已购买并填写 Cookie。"));
+        head.addView(hcol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        head.addView(Ui.pill(this, on ? "已启用" : "未启用",
+                on ? Ui.ACCENT_LIGHT : Ui.LAYER, on ? Ui.ACCENT : Ui.TEXT2));
+        card.addView(head);
+
+        LinearLayout row = Ui.row(this);
+        row.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
+        LinearLayout col = Ui.col(this);
+        col.addView(Ui.text(this, "QQ阅读（book.qq.com）", 15, Ui.TEXT, true));
+        col.addView(Ui.caption(this, "搜索 / 详情 / 目录 / 免费章正文可直接用；付费章不绕过购买。"));
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        final Switch sw = Ui.switchWidget(this, on, null);
+        final boolean[] guard = {false};
+        sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton b, final boolean v) {
+                if (guard[0]) return;
+                if (v) {
+                    dialog().setTitle("启用 QQ阅读书源？")
+                            .setMessage("QQ阅读来自开源项目整理的网页接口（非腾讯官方开放接口）。\n"
+                                    + "• 免费章节可直接读取；VIP 章节需要你自己购买过并登录的 Cookie，本应用不提供购买或破解。\n"
+                                    + "• 账号可能受平台风控影响，Cookie 只保存在本机。\n"
+                                    + "• 番茄官方 API 不受影响，书号用 qq_ 前缀与番茄书库隔离。")
+                            .setPositiveButton("启用", new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d, int w) {
+                                    app.prefs.putBool("qqOn", true);
+                                    Dbg.log("qqOn=true");
+                                    rerenderSettings();
+                                }
+                            })
+                            .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d, int w) {
+                                    guard[0] = true; sw.setChecked(false); guard[0] = false;
+                                }
+                            }).show();
+                } else {
+                    app.prefs.putBool("qqOn", false);
+                    if (app.prefs.getInt("apiProvider", 0) == App.QQ_PROVIDER) app.prefs.putInt("apiProvider", 0);
+                    rerenderSettings();
+                }
+            }
+        });
+        row.addView(sw);
+        row.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { sw.performClick(); } });
+        card.addView(row);
+        card.addView(Ui.divider(this));
+
+        LinearLayout stRow = Ui.row(this);
+        stRow.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
+        stRow.addView(Ui.caption(this, "Cookie："));
+        stRow.addView(Ui.pill(this, logged ? "已保存" : "未填写",
+                logged ? Ui.ACCENT_LIGHT : Ui.LAYER, logged ? Ui.SUCCESS : Ui.TEXT2));
+        if (logged) {
+            TextView clear = Ui.text(this, "清除", 13, Ui.DANGER, true);
+            clear.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), 0, Ui.dp(this, 4));
+            clear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                dialog().setTitle("清除 QQ阅读 Cookie")
+                        .setMessage("清除后只能读取免费章节，确定？")
+                        .setPositiveButton("清除", new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d, int w) {
+                                app.prefs.putString("qqCookie", "");
+                                rerenderSettings();
+                            }
+                        }).setNegativeButton("取消", null).show();
+            } });
+            stRow.addView(clear);
+        }
+        card.addView(stRow);
+
+        LinearLayout btnRow = Ui.row(this);
+        btnRow.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
+        Button ckBtn = smallButton(logged ? "更新 Cookie" : "粘贴 Cookie", true);
+        ckBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { pasteCookieDialog("qq"); } });
+        btnRow.addView(ckBtn);
+        card.addView(btnRow);
+
+        TextView tips = Ui.caption(this, "获取方式：用浏览器或抓包工具登录 book.qq.com 后，复制完整 Cookie（含 fuid 等字段）粘贴进来。Cookie 仅保存在本机。"
+                + (on ? "" : "\n（未启用时该条目不会出现在搜索页的来源下拉里）"));
+        tips.setPadding(0, Ui.dp(this, 4), 0, 0);
+        card.addView(tips);
+        return card;
+    }
+
+    /** 推荐第三方 API：书旗小说（可匿名读取全部章节正文）。 */
+    private LinearLayout buildSqRecommendedCard(LinearLayout.LayoutParams cardLp) {
+        final boolean on = app.sqOn();
+        LinearLayout card = Ui.card(this);
+        card.setLayoutParams(cardLp);
+        LinearLayout head = Ui.row(this);
+        LinearLayout hcol = Ui.col(this);
+        hcol.addView(Ui.h2(this, "书旗小说（推荐第三方 · 可选）"));
+        hcol.addView(Ui.caption(this, "来自开源项目的接口（搜索 / 详情 / 目录 / 正文），可匿名读取，无需登录。"));
+        head.addView(hcol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        head.addView(Ui.pill(this, on ? "已启用" : "未启用",
+                on ? Ui.ACCENT_LIGHT : Ui.LAYER, on ? Ui.ACCENT : Ui.TEXT2));
+        card.addView(head);
+
+        LinearLayout row = Ui.row(this);
+        row.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
+        LinearLayout col = Ui.col(this);
+        col.addView(Ui.text(this, "书旗小说（shuqi.com）", 15, Ui.TEXT, true));
+        col.addView(Ui.caption(this, "搜索、目录、正文直接读取；书籍编号用 sq_ 前缀。"));
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        final Switch sw = Ui.switchWidget(this, on, null);
+        final boolean[] guard = {false};
+        sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton b, final boolean v) {
+                if (guard[0]) return;
+                if (v) {
+                    dialog().setTitle("启用书旗小说书源？")
+                            .setMessage("书旗小说来自开源项目整理的非官方接口。\n"
+                                    + "• 搜索 / 目录 / 正文可直接读取（是否可读以服务端返回为准，本应用不绕过任何付费限制）。\n"
+                                    + "• 接口可能随时变动或被风控，属于第三方书源风险，请自行判断。\n"
+                                    + "• 番茄官方 API 不受影响，书号用 sq_ 前缀与番茄书库隔离。")
+                            .setPositiveButton("启用", new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d, int w) {
+                                    app.prefs.putBool("shuqiOn", true);
+                                    Dbg.log("shuqiOn=true");
+                                    rerenderSettings();
+                                }
+                            })
+                            .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d, int w) {
+                                    guard[0] = true; sw.setChecked(false); guard[0] = false;
+                                }
+                            }).show();
+                } else {
+                    app.prefs.putBool("shuqiOn", false);
+                    if (app.prefs.getInt("apiProvider", 0) == App.SQ_PROVIDER) app.prefs.putInt("apiProvider", 0);
+                    rerenderSettings();
+                }
+            }
+        });
+        row.addView(sw);
+        row.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { sw.performClick(); } });
+        card.addView(row);
+        TextView tips = Ui.caption(this, "说明：书旗接口有加密签名与 CDN 直取两条路，本应用已按开源实现移植；若某章被跳过会提示原因。");
+        tips.setPadding(0, Ui.dp(this, 2), 0, 0);
+        card.addView(tips);
+        return card;
+    }
+
+    /** 粘贴第三方来源的 Cookie（sf / qq / sq）。 */
+    private void pasteCookieDialog(final String kind) {
+        String title, hint, key;
+        if ("qq".equals(kind)) {
+            title = "粘贴 QQ阅读 Cookie";
+            hint = "uin=…; skey=…; fuid=…（完整 Cookie）";
+            key = "qqCookie";
+        } else {
+            title = "粘贴书旗 Cookie";
+            hint = "Cookie 字符串";
+            key = "shuqiCookie";
+        }
+        LinearLayout box = Ui.col(this);
+        box.setPadding(Ui.dp(this, 20), Ui.dp(this, 6), Ui.dp(this, 20), 0);
+        final EditText ckInput = inputField(hint);
+        ckInput.setSingleLine(false);
+        ckInput.setMinLines(3);
+        ckInput.setGravity(Gravity.TOP);
+        box.addView(ckInput, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 96)));
+        final AlertDialog.Builder b = dialog();
+        b.setTitle(title);
+        b.setMessage("完整 Cookie 仅保存在本机，用于读取你有权限访问的内容。");
+        b.setView(box);
+        b.setPositiveButton("保存", null);
+        b.setNegativeButton("取消", null);
+        final AlertDialog dlg = b.create();
+        final String fk = key;
+        dlg.setOnShowListener(new DialogInterface.OnShowListener() {
+            public void onShow(DialogInterface d) {
+                ((AlertDialog) d).getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        String ck = ckInput.getText().toString().trim().replace("\n", "").replace("\r", "");
+                        if (ck.isEmpty()) {
+                            Toast.makeText(MainActivity.this, "Cookie 不能为空", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        app.prefs.putString(fk, ck);
+                        Dbg.log(fk + " saved len=" + ck.length());
+                        dlg.dismiss();
+                        rerenderSettings();
+                    }
+                });
+            }
+        });
+        dlg.show();
+    }
+
+    // ---------- 关于 ----------
+    private void renderSettingsAbout() {
+        LinearLayout.LayoutParams cardLp = cardLp();
+        String version = "";
+        int vc = 0;
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            version = pi.versionName;
+            vc = pi.versionCode;
+        } catch (Exception e) { }
+
+        LinearLayout c1 = Ui.card(this);
+        c1.setLayoutParams(cardLp);
+        c1.addView(Ui.h2(this, "番茄下载器 TomatoLite"));
+        c1.addView(Ui.caption(this, "版本 " + version + "（" + vc + "） · 仅供学习参考，不可商用"));
+        TextView desc = Ui.body(this, "一个给 Android 手机用的下载与导出工具：番茄小说 + 推荐第三方书源（菠萝包轻小说 / QQ阅读 / 书旗小说），"
+                + "支持导出 TXT / EPUB / PDF / DOCX，下载记录按书号分源存放。");
+        desc.setPadding(0, Ui.dp(this, 6), 0, 0);
+        c1.addView(desc);
+        LinearLayout linkRow = Ui.row(this);
+        linkRow.setPadding(0, Ui.dp(this, 8), 0, 0);
+        Button repo = smallButton("GitHub 仓库", true);
+        repo.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openUrl(UpdateChecker.REPO_URL); } });
+        Button rel = smallButton("Releases", false);
+        rel.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openUrl(UpdateChecker.RELEASES_URL); } });
+        linkRow.addView(repo);
+        linkRow.addView(rel);
+        c1.addView(linkRow);
+        content.addView(c1);
+
+        LinearLayout c2 = Ui.card(this);
+        c2.setLayoutParams(cardLp);
+        c2.addView(Ui.h2(this, "检查更新"));
+        final boolean auto = app.prefs.getBool("autoCheckUpdate", true);
+        LinearLayout autoRow = Ui.row(this);
+        autoRow.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+        autoRow.addView(Ui.text(this, "启动时自动检查更新", 14, Ui.TEXT, false), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        final Switch swAuto = Ui.switchWidget(this, auto, null);
+        swAuto.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton b, boolean v) {
+                app.prefs.putBool("autoCheckUpdate", v);
+            }
+        });
+        autoRow.addView(swAuto);
+        c2.addView(autoRow);
+        c2.addView(Ui.divider(this));
+        LinearLayout checkRow = Ui.row(this);
+        checkRow.setPadding(0, Ui.dp(this, 8), 0, 0);
+        Button check = smallButton("检查更新", true);
+        checkRow.addView(check);
+        final TextView status = Ui.caption(this, "上次检查："
+                + (app.prefs.getLong("lastUpdateCheck", 0) > 0 ? fmtTime(app.prefs.getLong("lastUpdateCheck", 0)) : "从未检查"));
+        checkRow.addView(status, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        c2.addView(checkRow);
+        check.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { checkUpdate(true); } });
+        TextView upNote = Ui.caption(this, "更新来自 GitHub Releases（" + UpdateChecker.REPO + "），只查询不改动任何本地数据；安装包不放在仓库里。");
+        upNote.setPadding(0, Ui.dp(this, 6), 0, 0);
+        c2.addView(upNote);
+        content.addView(c2);
+
+        LinearLayout c3 = Ui.card(this);
+        c3.setLayoutParams(cardLp);
+        c3.addView(Ui.h2(this, "声明"));
+        TextView decl = Ui.body(this, "• 本应用仅供学习与技术研究，不可商用；下载的内容版权归原作者与平台所有，请勿传播。\n"
+                + "• 内置书源只读取公开或你有权限访问的内容，不提供付费章节解锁/破解；VIP 章节需你自己已购买并登录。\n"
+                + "• 「推荐第三方 API」（菠萝包轻小说 / QQ阅读 / 书旗小说）来自社区开源项目整理的接口，非各平台官方开放接口；"
+                + "使用第三方接口可能受平台风控或接口变动影响，是否使用由你自行判断并承担风险。\n"
+                + "• 第三方接口的 Cookie 仅保存在本机，应用不会上传到任何服务器；可通过对应按钮随时清除。\n"
+                + "• 番茄官方 API 默认开启，保证番茄书可直接下载；关闭官方 API 时需保留至少一个可用的第三方书源。");
+        decl.setPadding(0, Ui.dp(this, 6), 0, 0);
+        c3.addView(decl);
+        content.addView(c3);
+
+        LinearLayout c4 = Ui.card(this);
+        c4.setLayoutParams(cardLp);
+        c4.addView(Ui.h2(this, "开源致谢与许可"));
+        TextView thanks = Ui.body(this, "接口研究与协议参考（各自按其仓库许可）：\n"
+                + "• Sfacg_Downloader / auto-novel / SFNovel-ReaderProject（菠萝包 SFACG）\n"
+                + "• aquamarine5/QQBookExporter、epodak/QQBookExporter、greenfinchgreen-gif/qqread-dl（QQ阅读）\n"
+                + "• ch6vip/novel-sound、GodBook/fanqie-pure-reader（书旗小说）\n"
+                + "• 番茄相关协议研究来自社区公开资料\n"
+                + "本应用代码按仓库 LICENSE 开源，第三方项目代码不随本应用分发（仅借鉴协议/接口思路与常量表）。");
+        thanks.setPadding(0, Ui.dp(this, 6), 0, 0);
+        c4.addView(thanks);
+        content.addView(c4);
+    }
+
+    /** 按书号前缀给出书源标签（用于书库/搜索结果的书卡）。 */
+    private String sourceLabel(String bookId) {
+        if (SfClient.isSfBookId(bookId)) return "菠萝包 · ";
+        if (QqClient.isQqBookId(bookId)) return "QQ阅读 · ";
+        if (SqClient.isSqBookId(bookId)) return "书旗 · ";
+        return "";
+    }
+
+    private String fmtTime(long ms) {
+        try {
+            java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA);
+            return f.format(new java.util.Date(ms));
+        } catch (Exception e) { return ""; }
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            Toast.makeText(this, "无法打开浏览器：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** 检查更新（manual=true 时无论有没有新版本都提示结果）。 */
+    private void checkUpdate(final boolean manual) {
+        final long now = System.currentTimeMillis();
+        if (manual) toast("正在检查更新…");
+        io.execute(new Runnable() {
+            public void run() {
+                try {
+                    final UpdateChecker.Info info = UpdateChecker.latest();
+                    app.prefs.putLong("lastUpdateCheck", now);
+                    final String cur = currentVersionName();
+                    final boolean newer = UpdateChecker.versionCode(info.tag) > UpdateChecker.versionCode(cur);
+                    ui.post(new Runnable() { public void run() {
+                        if (tab == 2 && settingsTab == 5) rerenderSettings();
+                        if (newer) {
+                            dialog().setTitle("发现新版本 " + info.tag)
+                                    .setMessage((info.name.isEmpty() ? "" : info.name + "\n\n")
+                                            + trimBody(info.body, 600)
+                                            + "\n\n当前版本：" + cur + " → 新版本：" + info.tag)
+                                    .setPositiveButton("打开下载页", new DialogInterface.OnClickListener() {
+                                        public void onClick(DialogInterface d, int w) {
+                                            openUrl(info.url.isEmpty() ? UpdateChecker.RELEASES_URL : info.url);
+                                        }
+                                    })
+                                    .setNegativeButton("稍后", null).show();
+                        } else if (manual) {
+                            dialog().setTitle("已是最新版本")
+                                    .setMessage("当前版本 " + cur + "，GitHub 上最新为 " + (info.tag.isEmpty() ? "未知" : info.tag) + "。")
+                                    .setPositiveButton("知道了", null).show();
+                        }
+                    } });
+                } catch (final Exception e) {
+                    Dbg.log("checkUpdate fail " + e.getMessage());
+                    if (manual) ui.post(new Runnable() { public void run() {
+                        dialog().setTitle("检查更新失败").setMessage(String.valueOf(e.getMessage()))
+                                .setPositiveButton("知道了", null).show();
+                    } });
+                }
+            }
+        });
+    }
+
+    private String trimBody(String s, int max) {
+        if (s == null) return "";
+        String t = s.replace("\r\n", "\n").trim();
+        return t.length() <= max ? t : t.substring(0, max) + "…";
+    }
+
+    private String currentVersionName() {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return pi.versionName == null ? "" : pi.versionName;
+        } catch (Exception e) { return ""; }
+    }
+
+    /** 启动时静默检查一次更新（24 小时内不重复，可在关于里关闭）。 */
+    private void autoCheckUpdate() {
+        if (!app.prefs.getBool("autoCheckUpdate", true)) return;
+        long last = app.prefs.getLong("lastUpdateCheck", 0);
+        if (System.currentTimeMillis() - last < 24L * 3600 * 1000) return;
+        checkUpdate(false);
     }
 
     /** 菠萝包账号密码登录（在后台线程请求，成功后保存 Cookie）。 */

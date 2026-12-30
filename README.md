@@ -18,6 +18,16 @@
 - 加载 / 搜索 / 下载失败自动重试（最多 5 次），全部失败弹通知
 - UI：Win11 Fluent 风格（Mica 底色、圆角卡片、Accent 蓝、Pivot 下划线）
 
+## 1.2.2 新增
+
+- **推荐第三方 API 扩展**（设置 → 官方api与第三方api启用，两个开关下方）：
+  - **QQ阅读（book.qq.com）**：搜索 / 详情 / 目录 / 免费章节正文；VIP 章节需已购买并粘贴 Cookie（不绕过付费）
+  - **书旗小说（shuqi.com）**：搜索 / 详情 / H5 目录 / 正文（CDN 直取 + chapterinfo 解密兜底）
+  - 书号前缀 `qq_` / `sq_`，与番茄（纯数字）、菠萝包（`sf_`）书库隔离，书卡标来源
+- **设置新增「关于」选项卡**：GitHub 仓库与 Releases 链接、检查更新（启动自动检查可关闭、24 小时节流、手动检查）
+- 书旗接口的协议细节来自 GodBook/fanqie-pure-reader 与 ch6vip/novel-sound，QQ阅读来自 QQBookExporter 与 qqread-dl；
+  仅借鉴协议思路与常量表，第三方项目代码不随本应用分发
+
 ## 1.2.1 新增
 
 - **推荐第三方 API：菠萝包轻小说（SFACG）**（「官方api与第三方api启用」里，独立的「推荐第三方 API」区域）
@@ -46,10 +56,10 @@
 
 ```
 src/com/tomato/lite/        界面（MainActivity / BookDetailActivity / Ui）
-src/com/tomato/lite/core/   协议与核心（FqClient / SfClient / BookApi / SfDict / FqSign /
-                            FqProto / FqCrypto / FqHttp / BookStore / DownloadEngine / Exporter / Models / Dbg）
+src/com/tomato/lite/core/   协议与核心（FqClient / SfClient / QqClient / SqClient / BookApi / SfDict /
+                            UpdateChecker / FqSign / FqProto / FqCrypto / FqHttp / BookStore / DownloadEngine / Exporter / Models / Dbg）
 res/                        Fluent 调色板 / drawable / 图标
-tests/                      命令行自测（FqIntegrationTest / FqStressTest / FqEngineTest / FqSelfTest / SfSelfTest）
+tests/                      命令行自测（FqIntegrationTest / FqStressTest / FqEngineTest / FqSelfTest / SfSelfTest / SqSelfTest）
 AndroidManifest.xml         清单（含权限声明）
 build.sh                    构建脚本（aapt2 → javac → D8 → zipalign → apksigner）
 assets/fontmap.json         字体映射

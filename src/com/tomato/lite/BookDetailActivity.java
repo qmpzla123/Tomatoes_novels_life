@@ -25,6 +25,8 @@ import com.tomato.lite.core.Exporter;
 import com.tomato.lite.core.Formats;
 import com.tomato.lite.core.FqClient;
 import com.tomato.lite.core.SfClient;
+import com.tomato.lite.core.QqClient;
+import com.tomato.lite.core.SqClient;
 import com.tomato.lite.core.Models;
 
 import java.io.File;
@@ -190,11 +192,12 @@ public class BookDetailActivity extends Activity {
                 if (local != null) {
                     ui.post(new Runnable() { public void run() { catalog = local; render(); } });
                 }
-                if (SfClient.isSfBookId(bookId) && !app.sfOn()) {
+                String offMsg = sourceOffMessage(bookId);
+                if (offMsg != null) {
                     if (local == null) {
                         ui.post(new Runnable() { public void run() {
-                            titleView.setText("菠萝包书源已关闭");
-                            statusTitle.setText("到设置 → 推荐第三方 API 打开后可重新搜索与下载");
+                            titleView.setText("书源已关闭");
+                            statusTitle.setText(offMsg);
                         } });
                     }
                     return;
@@ -217,8 +220,9 @@ public class BookDetailActivity extends Activity {
                 } catch (final Exception e) {
                     Dbg.log("loadCatalog fail " + e.getMessage());
                     final String msg;
-                    if (SfClient.isSfBookId(bookId) && !app.sfOn()) {
-                        msg = "菠萝包书源已关闭，请到设置 → 推荐第三方 API 打开";
+                    String off = sourceOffMessage(bookId);
+                    if (off != null) {
+                        msg = off;
                     } else {
                         msg = "加载失败（已重试 5 次）：" + e.getMessage();
                     }
@@ -234,6 +238,21 @@ public class BookDetailActivity extends Activity {
         });
     }
 
+    private String sourceLabel(String bookId) {
+        if (SfClient.isSfBookId(bookId)) return "菠萝包 · ";
+        if (QqClient.isQqBookId(bookId)) return "QQ阅读 · ";
+        if (SqClient.isSqBookId(bookId)) return "书旗 · ";
+        return "";
+    }
+
+    /** 书源被关掉时给出提示；未关掉返回 null。 */
+    private String sourceOffMessage(String bookId) {
+        if (SfClient.isSfBookId(bookId) && !app.sfOn()) return "菠萝包书源已关闭，请到设置 → 推荐第三方 API 打开";
+        if (QqClient.isQqBookId(bookId) && !app.qqOn()) return "QQ阅读书源已关闭，请到设置 → 推荐第三方 API 打开";
+        if (SqClient.isSqBookId(bookId) && !app.sqOn()) return "书旗书源已关闭，请到设置 → 推荐第三方 API 打开";
+        return null;
+    }
+
     private void Toasting(final String msg) {
         Toast.makeText(BookDetailActivity.this, msg, Toast.LENGTH_LONG).show();
     }
@@ -241,8 +260,8 @@ public class BookDetailActivity extends Activity {
     private void render() {
         final Models.Catalog c = catalog;
         titleView.setText(c.book.title);
-        boolean sfBook = SfClient.isSfBookId(c.book.bookId);
-        String meta = (sfBook ? "菠萝包 · " : "") + c.book.author + " · " + c.book.categoryLine() + " · " + c.book.wordCount + " 字 · " + (c.book.finished ? "完结" : "连载");
+        String src = sourceLabel(c.book.bookId);
+        String meta = src + c.book.author + " · " + c.book.categoryLine() + " · " + c.book.wordCount + " 字 · " + (c.book.finished ? "完结" : "连载");
         statusTitle.setText(meta);
         infoBox.removeAllViews();
         infoBox.addView(Ui.h2(this, c.book.title));
@@ -304,8 +323,9 @@ public class BookDetailActivity extends Activity {
     private void startDownload(final String bookId) {
         Dbg.log("click download running=" + running + " catalog=" + (catalog == null ? -1 : catalog.chapters.size()));
         if (running || catalog == null) return;
-        if (SfClient.isSfBookId(bookId) && !app.sfOn()) {
-            Toasting("菠萝包书源已关闭，请到设置 → 推荐第三方 API 打开后再下载");
+        String offMsg = sourceOffMessage(bookId);
+        if (offMsg != null) {
+            Toasting(offMsg);
             return;
         }
         if (catalog.chapters.isEmpty()) { Toasting("目录还没加载好，稍后再试"); return; }
@@ -314,11 +334,10 @@ public class BookDetailActivity extends Activity {
         final int markPos = BookStore.markPosition(c);
         final Models.Catalog dl = new Models.Catalog();
         dl.book = c.book;
-        final boolean sfDl = SfClient.isSfBookId(bookId);
         int vipSkipped = 0;
         for (int i = 0; i < c.chapters.size(); i++) {
             if (markPos >= 0 && i <= markPos) continue;
-            if (sfDl && c.chapters.get(i).vip) { vipSkipped++; continue; }
+            if (c.chapters.get(i).vip) { vipSkipped++; continue; }
             dl.chapters.add(c.chapters.get(i));
         }
         if (dl.chapters.isEmpty() && vipSkipped > 0) {
